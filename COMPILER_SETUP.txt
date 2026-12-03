@@ -1,0 +1,40 @@
+JavaVerse Java Compiler Setup
+=============================
+
+The Java compiler integration is already implemented in server.js and public/app.js.
+The Run button sends Java source files to /api/ide/run, which compiles with javac and
+runs with java. The included Dockerfile installs a headless JDK so this works on a
+container deployment.
+
+IMPORTANT: This is an UPDATE/OVERLAY package, not a complete copy of your original
+repository. Copy/merge these files into the existing project and KEEP its other files,
+especially public/style.css and the protected/ directory (learn-data.js and
+java-reference.js), plus any other assets that are already in your repository.
+Do not delete those files.
+
+Deploy with Docker (recommended):
+1. Make sure Dockerfile, .dockerignore, package.json, package-lock.json, server.js,
+   public/, protected/, and the rest of the original project are in the same project root.
+2. Build: docker build -t javaverse .
+3. Run with your own secure environment file and persistent data volume:
+   docker run -d --name javaverse -p 3000:3000 --env-file .env \
+     -e DB_PATH=/app/data/javaverse.sqlite -v javaverse_data:/app/data javaverse
+4. Open the site and sign in. The playground should show "Real Java compiler connected".
+5. Test with a simple Java class and press Run.
+
+If using Render or another host, select Docker as the runtime so the included Dockerfile
+installs the JDK. A plain Node runtime usually does not include javac, so the compiler
+will not run unless a JDK is installed separately.
+
+Security notes:
+- Never commit .env, database files, or node_modules.
+- Do not use the sample .env credentials in production; create a strong unique
+  SESSION_SECRET and ADMIN_PASSWORD.
+- User-submitted Java is executable code. Keep authentication, request limits, timeouts,
+  and container isolation enabled; do not expose this as an unrestricted public compiler.
+
+Validation performed: Node.js syntax checks and javac availability can be checked with:
+  node --check server.js
+  node --check public/app.js
+  javac -version
+  java -version

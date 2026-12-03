@@ -122,21 +122,49 @@ async function loadContent() {
 }
 
 async function enterApp(user) {
-  try { await loadContent(); }
-  catch (err) { showAuth(err.message); return; }
+  const expired = user.role !== "admin" && user.accessExpiresAt <= Date.now();
+  if (!expired) {
+    try { await loadContent(); }
+    catch (err) { showAuth(err.message); return; }
+  }
   currentUser = user;
   state = loadState();
   $("#authView").classList.add("hidden");
   $("#appShell").classList.remove("hidden");
   $("#adminNav").classList.toggle("hidden", user.role !== "admin");
-  if (!learnInitialized) { initLearning(); learnInitialized = true; }
-  renderSidebarUser(); renderProfile(); updateDashboard();
-  renderFeatured(); renderConcepts();
-  quizLevelId = null; quizAnswers = []; currentQuiz = 0;
-  $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden");
-  renderQuizLevels();
+  if (!expired && !learnInitialized) { initLearning(); learnInitialized = true; }
+  renderSidebarUser(); renderProfile();
+  if (expired) {
+    // Do not load or render premium content for expired accounts.
+    $$(".side-nav .nav-link[data-page]").forEach(a => {
+      if (a.dataset.page !== "profile") a.classList.add("hidden");
+    });
+    $("#page-trial-expired").classList.add("trial-expired-page");
+    location.hash = "#trial-expired";
+  } else {
+    $$(".side-nav .nav-link[data-page]").forEach(a => a.classList.remove("hidden"));
+    updateDashboard(); renderFeatured(); renderConcepts();
+    quizLevelId = null; quizAnswers = []; currentQuiz = 0;
+    $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden");
+    renderQuizLevels();
+  }
   route();
 }
+
+function lockExpiredTrial() {
+  if (!currentUser || currentUser.role === "admin" || currentUser.accessExpiresAt > Date.now()) return;
+  currentUser.accessActive = false;
+  $$(".side-nav .nav-link[data-page]").forEach(a => {
+    if (a.dataset.page !== "profile") a.classList.add("hidden");
+  });
+  if (location.hash !== "#trial-expired" && location.hash !== "#profile") location.hash = "#trial-expired";
+  route();
+  renderSidebarUser();
+  renderProfile();
+}
+
+// Re-check the database-provided expiry timestamp while a user keeps the app open.
+setInterval(lockExpiredTrial, 30 * 1000);
 
 function renderSidebarUser() {
   const u = currentUser, st = accessStatus(u);
@@ -163,7 +191,7 @@ function renderProfile() {
   $("#profUsername").textContent = u.username;
   $("#profEmail2").textContent = u.role === "admin" ? "—" : u.email;
   $("#profRole").textContent = u.role === "admin" ? "Administrator" : "Student";
-  $("#profPlan").textContent = u.role === "admin" ? "Unlimited" : planLabel(u.plan);
+  $("#profPlan").textContent = u.role === "admin" ? "Unlimited" : (u.isTrial ? "24-hour free trial" : planLabel(u.plan));
   $("#profCreated").textContent = fmtDay(u.createdAt);
   $("#profLast").textContent = fmtDate(u.lastLoginAt);
   const badge = $("#profStatus");
@@ -178,6 +206,7 @@ function renderProfile() {
     $("#profLeft").textContent = timeLeft(u.accessExpiresAt);
     const total = (u.plan || 30) * DAY, pct = Math.max(0, Math.min(100, (u.accessExpiresAt - Date.now()) / total * 100));
     $("#profBar").style.width = pct + "%";
+    if (u.isTrial) $("#profNote").textContent = u.accessActive ? "Your 24-hour free trial started when you registered." : "Your free trial has expired. Sign-in remains available; premium features are locked.";
   }
 }
 
@@ -195,7 +224,9 @@ const ADMIN_PAGES = ["admin", "admin-keys", "admin-users"];
 function goPage(name) {
   if (!currentUser) return;
   let page = document.getElementById("page-" + name) ? name : "home";
-  if (ADMIN_PAGES.includes(page) && currentUser.role !== "admin") page = "home";
+  const expired = currentUser.role !== "admin" && currentUser.accessExpiresAt <= Date.now();
+  if (expired && !["trial-expired", "profile"].includes(page)) page = "trial-expired";
+  if (ADMIN_PAGES.includes(page) && currentUser.role !== "admin") page = expired ? "trial-expired" : "home";
   $$(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
   $$(".nav-link").forEach(a => a.classList.toggle("active", a.dataset.page === page));
   const link = $(`.nav-link[data-page="${page}"]`);
@@ -210,6 +241,7 @@ function goPage(name) {
 function route() { goPage(location.hash.replace("#", "") || "home"); }
 async function refreshMe() { try { const d = await api("/api/me"); currentUser = d.user; renderSidebarUser(); renderProfile(); } catch {} }
 window.addEventListener("hashchange", route);
+$("#expiredSignout")?.addEventListener("click", async () => { try { await api("/api/signout", { method: "POST", body: "{}" }); } catch {} showAuth(); authTab("signin"); });
 $("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
 
 /* ----------------------------- learning ----------------------------- */

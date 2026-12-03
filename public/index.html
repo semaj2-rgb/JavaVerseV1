@@ -35,16 +35,16 @@
         <label>Username or email<input name="identifier" autocomplete="username" required placeholder="you@example.com"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your password"></label>
         <button class="btn btn-primary full" type="submit">Sign in →</button>
-        <small class="form-note">Access must be active to sign in.</small>
+        <small class="form-note">You can still sign in after your trial expires; premium features will be locked.</small>
       </form>
       <form id="signupForm" class="hidden">
-        <h2>Create your account</h2><p class="muted">An unused access key is required to register.</p>
+        <h2>Create your account</h2><p class="muted">Start learning with a free 24-hour trial.</p>
         <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="24" placeholder="java_learner"></label>
         <label>Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
         <label>Password <small>(10 characters minimum)</small><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Create a strong password"></label>
-        <label>Access key<input name="accessKey" required autocomplete="off" placeholder="Paste the key provided by admin"></label>
+        <label>Access key <small>(optional)</small><input name="accessKey" autocomplete="off" placeholder="Have an access key? Enter it here"></label>
         <button class="btn btn-primary full" type="submit">Create account →</button>
-        <small class="form-note">Each key can be used once. Your access period starts when you register.</small>
+        <small class="form-note">No key? Your 24-hour free trial starts as soon as you create your account. Existing access keys are still supported.</small>
       </form>
     </div>
   </section>
@@ -198,6 +198,16 @@
       <section class="page" id="page-projects">
         <div class="page-intro"><div class="eyebrow">MAKE SOMETHING REAL</div><h1>Mini projects<span>.</span></h1><p>Use what you learn to build small programs that solve problems.</p></div>
         <div class="project-grid" id="projectGrid"></div>
+      </section>
+
+      <!-- EXPIRED TRIAL: account access remains available, premium learning is locked -->
+      <section class="page" id="page-trial-expired">
+        <div class="page-intro"><div class="eyebrow">FREE TRIAL ENDED</div><h1>Your trial has expired<span>.</span></h1><p>Your account is still active, but premium learning content, quizzes, practice challenges, and the code playground are locked.</p></div>
+        <div class="panel access-panel">
+          <h2>Keep your Java journey going</h2>
+          <p class="muted">Contact the administrator to restore access. You can still open your profile, update your password, and sign out.</p>
+          <div class="hero-actions"><a class="btn btn-primary" href="#profile">View my account</a><button class="btn btn-secondary" id="expiredSignout" type="button">Sign out</button></div>
+        </div>
       </section>
 
       <!-- PROFILE -->

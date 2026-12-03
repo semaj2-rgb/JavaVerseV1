@@ -92,7 +92,9 @@ function safeUser(u) {
     id: u.id, username: u.username, email: u.email, role: u.role,
     accessExpiresAt: u.access_expires_at, createdAt: u.created_at,
     lastLoginAt: u.last_login_at || null, banned: !!u.banned,
-    plan: key ? key.duration_days : null
+    plan: key ? key.duration_days : null,
+    isTrial: u.role !== "admin" && !key,
+    accessActive: u.role === "admin" || u.access_expires_at > now()
   };
 }
 
@@ -163,7 +165,7 @@ app.get("/api/me", requireAuth, (req, res) => res.json({ user: safeUser(req.user
 // Learning content is only served to signed-in users with active, non-banned access.
 // Expired or banned accounts cannot read it, even if they know the file names.
 const CONTENT_FILES = { "learn-data.js": "learn-data.js", "java-reference.js": "java-reference.js" };
-app.get("/api/content/:file", requireAuth, (req, res) => {
+app.get("/api/content/:file", requireAuth, requireActiveAccess, (req, res) => {
   const name = CONTENT_FILES[req.params.file];
   if (!name) return res.status(404).json({ error: "Not found." });
   res.set("Cache-Control", "no-store");
@@ -232,9 +234,9 @@ function runProcess(cmd, args, cwd, stdin, timeoutMs) {
 }
 function cleanupDir(dir) { fs.rm(dir, { recursive: true, force: true }, () => {}); }
 
-app.get("/api/ide/status", requireAuth, (req, res) => res.json({ javaAvailable: JAVA_AVAILABLE }));
+app.get("/api/ide/status", requireAuth, requireActiveAccess, (req, res) => res.json({ javaAvailable: JAVA_AVAILABLE }));
 
-app.post("/api/ide/run", requireAuth, runLimiter, async (req, res) => {
+app.post("/api/ide/run", requireAuth, requireActiveAccess, runLimiter, async (req, res) => {
   if (!JAVA_AVAILABLE) {
     return res.status(503).json({
       error: "No Java compiler (JDK) is installed on this server, so custom code can't be compiled yet. Install a JDK (e.g. Temurin 21) and restart the server — or deploy with the included Dockerfile, which installs one automatically.",
@@ -307,23 +309,29 @@ app.post("/api/signup", authLimiter, (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
     return res.status(400).json({ error: "Enter a valid email address." });
   if (!validPassword(password)) return res.status(400).json({ error: "Password must be 10–128 characters." });
-  if (!accessKey) return res.status(400).json({ error: "An access key is required to create an account." });
 
-  const key = db.prepare("SELECT * FROM access_keys WHERE key_hash=?").get(sha256(accessKey));
-  if (!key) return res.status(400).json({ error: "That access key is invalid or has already been used." });
-  if (key.redeemed_at) return res.status(400).json({ error: "That access key has already been used." });
-  if (key.expires_at && key.expires_at <= now()) return res.status(400).json({ error: "That access key has expired." });
+  // Access keys remain supported for existing paid/admin-issued registration flows.
+  // Without a key, every new account receives exactly 24 hours from registration.
+  let key = null;
+  if (accessKey) {
+    key = db.prepare("SELECT * FROM access_keys WHERE key_hash=?").get(sha256(accessKey));
+    if (!key) return res.status(400).json({ error: "That access key is invalid or has already been used." });
+    if (key.redeemed_at) return res.status(400).json({ error: "That access key has already been used." });
+    if (key.expires_at && key.expires_at <= now()) return res.status(400).json({ error: "That access key has expired." });
+  }
   if (db.prepare("SELECT id FROM users WHERE lower(username)=lower(?) OR email=?").get(username, email))
     return res.status(409).json({ error: "That username or email is already registered." });
 
   const createdAt = now();
-  const expiresAt = createdAt + key.duration_days * DAY;
+  const expiresAt = createdAt + (key ? key.duration_days * DAY : DAY);
   const insertUser = db.prepare("INSERT INTO users (username,email,password_hash,role,access_expires_at,created_at,last_login_at) VALUES (?,?,?,?,?,?,?)");
   const redeemKey = db.prepare("UPDATE access_keys SET redeemed_by=?, redeemed_at=? WHERE id=? AND redeemed_at IS NULL");
   const transaction = db.transaction(() => {
     const result = insertUser.run(username, email, bcrypt.hashSync(password, 12), "user", expiresAt, createdAt, createdAt);
-    const changed = redeemKey.run(Number(result.lastInsertRowid), createdAt, key.id);
-    if (changed.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
+    if (key) {
+      const changed = redeemKey.run(Number(result.lastInsertRowid), createdAt, key.id);
+      if (changed.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
+    }
     return Number(result.lastInsertRowid);
   });
   try {
@@ -345,8 +353,7 @@ app.post("/api/signin", authLimiter, (req, res) => {
   if (!user || typeof password !== "string" || !bcrypt.compareSync(password, user.password_hash))
     return res.status(401).json({ error: "Invalid username/email or password." });
   if (user.role !== "admin" && user.banned) return res.status(403).json({ error: bannedMessage(user), code: "BANNED" });
-  if (user.role !== "admin" && user.access_expires_at <= now())
-    return res.status(403).json({ error: "Your access has expired. Ask the administrator for a new access key.", code: "EXPIRED" });
+  // Expired accounts can authenticate; premium APIs check expiry independently.
   db.prepare("UPDATE users SET last_login_at=? WHERE id=?").run(now(), user.id);
   createSession(user.id, res);
   res.json({ user: safeUser(db.prepare("SELECT * FROM users WHERE id=?").get(user.id)) });
