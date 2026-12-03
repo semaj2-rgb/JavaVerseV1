@@ -3,9 +3,38 @@ const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const DAY = 86400000, HOUR = 3600000;
 let currentUser = null, contentLoaded = false, learnInitialized = false;
-let state = { completed: [], solved: [], bestScore: null };
+let state = { completed: [], solved: [], bestScoreByLevel: { beginner: null, intermediate: null, advanced: null } };
 let currentQuiz = 0, quizAnswers = [], challengeOpen = null;
 let adminUsers = [], modalUserId = null, lastGeneratedKeys = [];
+let quizLevelId = null, quizPool = [];
+let conceptLetter = "";
+let ideProject = null, fileModalMode = "file";
+
+/* ----------------------------- logo (inline SVG mark) ----------------------------- */
+// An original coffee-cup-and-code mark (not any real brand's logo) — the steam curls into "</>".
+const LOGO_SVG = '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="JavaVerse logo"><defs><linearGradient id="jvLogoGrad" x1="0" y1="0" x2="48" y2="48"><stop offset="0" stop-color="#f28c28"/><stop offset="1" stop-color="#ffad55"/></linearGradient></defs><rect width="48" height="48" rx="13" fill="url(#jvLogoGrad)"/><path d="M18 25 C13.5 20.5 13.5 15.5 18 11" fill="none" stroke="#1d150d" stroke-width="2.6" stroke-linecap="round"/><path d="M30 25 C34.5 20.5 34.5 15.5 30 11" fill="none" stroke="#1d150d" stroke-width="2.6" stroke-linecap="round"/><rect x="13" y="25" width="20" height="13" rx="4" fill="#1d150d"/><path d="M33 28 h3 a4 4 0 0 1 0 8 h-3" fill="none" stroke="#1d150d" stroke-width="2.6"/><rect x="16" y="29" width="14" height="6" rx="2" fill="url(#jvLogoGrad)" opacity=".9"/></svg>';
+function injectLogo() {
+  $$(".brand-mark").forEach(el => { el.innerHTML = LOGO_SVG; });
+  const fav = $("#favicon"); if (fav) fav.href = "data:image/svg+xml," + encodeURIComponent(LOGO_SVG);
+}
+injectLogo();
+
+/* ----------------------------- back to top (scroll-progress ring) ----------------------------- */
+(function initBackToTop() {
+  const btn = $("#backToTop"), ring = $("#backToTopRing");
+  if (!btn || !ring) return;
+  const C = 2 * Math.PI * 19;
+  function update() {
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const pct = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    ring.style.strokeDashoffset = String(C * (1 - pct));
+    btn.classList.toggle("show", window.scrollY > 360);
+  }
+  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update);
+  btn.addEventListener("click", () => window.scrollTo({ top: 0, behavior: "smooth" }));
+  update();
+})();
 
 /* ----------------------------- helpers ----------------------------- */
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -103,7 +132,9 @@ async function enterApp(user) {
   if (!learnInitialized) { initLearning(); learnInitialized = true; }
   renderSidebarUser(); renderProfile(); updateDashboard();
   renderFeatured(); renderConcepts();
-  quizAnswers = []; currentQuiz = 0; renderQuiz();
+  quizLevelId = null; quizAnswers = []; currentQuiz = 0;
+  $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden");
+  renderQuizLevels();
   route();
 }
 
@@ -183,14 +214,39 @@ $("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
 
 /* ----------------------------- learning ----------------------------- */
 function stateKey() { return "javaverse-state-" + (currentUser ? currentUser.id : "guest"); }
-function loadState() { try { return JSON.parse(localStorage.getItem(stateKey())) || { completed: [], solved: [], bestScore: null }; } catch { return { completed: [], solved: [], bestScore: null }; } }
+function freshState() { return { completed: [], solved: [], bestScoreByLevel: { beginner: null, intermediate: null, advanced: null } }; }
+function loadState() {
+  let s;
+  try { s = JSON.parse(localStorage.getItem(stateKey())) || freshState(); } catch { s = freshState(); }
+  if (!s.bestScoreByLevel) {
+    // Migrate progress saved before quiz levels existed (a single bestScore number).
+    s.bestScoreByLevel = { beginner: s.bestScore ?? null, intermediate: null, advanced: null };
+  }
+  delete s.bestScore;
+  return s;
+}
 function saveState() { try { localStorage.setItem(stateKey(), JSON.stringify(state)); } catch {} updateDashboard(); }
+function bestScoreOverall() {
+  const vals = Object.values(state.bestScoreByLevel || {}).filter(v => v != null);
+  return vals.length ? Math.max(...vals) : null;
+}
+function animateCount(el, to, suffix) {
+  const from = Number(el.dataset.count || 0), dur = 500, start = performance.now();
+  function frame(t) {
+    const p = Math.min(1, (t - start) / dur), v = Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3)));
+    el.innerHTML = `${v} ${suffix}`;
+    if (p < 1) requestAnimationFrame(frame); else el.dataset.count = to;
+  }
+  requestAnimationFrame(frame);
+}
 function updateDashboard() {
   const n = state.completed.length, total = lessons.length;
-  $("#lessonCount").innerHTML = `${n} <small>/ ${total}</small>`;
+  animateCount($("#lessonCount"), n, `<small>/ ${total}</small>`);
   $("#lessonProgress").style.width = (n / total * 100) + "%";
-  $("#bestScore").innerHTML = `${state.bestScore ?? "—"} <small>/ 5</small>`;
-  $("#challengeCount").textContent = state.solved.length;
+  const best = bestScoreOverall();
+  if (best == null) { $("#bestScore").innerHTML = `— <small>/ 5</small>`; $("#bestScore").dataset.count = 0; }
+  else animateCount($("#bestScore"), best, "<small>/ 5</small>");
+  animateCount($("#challengeCount"), state.solved.length, "");
 }
 function lessonCard(l) { return `<article class="lesson-card" data-lesson="${l.id}" tabindex="0" role="button"><div class="lesson-card-top"><span class="lesson-icon">${l.icon}</span><span class="pill ${l.level.toLowerCase()}">${l.level}</span></div><h3>${l.title}</h3><p>${l.desc}</p><div class="lesson-card-bottom"><span>${l.time}</span><span>${state.completed.includes(l.id) ? "✓ Completed" : "Open lesson →"}</span></div></article>`; }
 function renderFeatured() { $("#featuredLessons").innerHTML = lessons.slice(0, 3).map(lessonCard).join(""); $$("#featuredLessons [data-lesson]").forEach(el => el.addEventListener("click", () => { location.hash = "#learn"; setTimeout(() => showLesson(Number(el.dataset.lesson)), 60); })); }
@@ -207,14 +263,148 @@ function showLesson(id) {
   d.scrollIntoView({ behavior: "smooth", block: "start" });
   $("#closeLesson").onclick = () => d.classList.add("hidden");
   $("#completeLesson").onclick = () => { if (!state.completed.includes(id)) { state.completed.push(id); saveState(); renderLessons(); renderFeatured(); showLesson(id); toast("Lesson marked as completed."); } else toast("This lesson is already completed."); };
-  $("#tryLesson").onclick = () => { location.hash = "#playground"; $("#codeEditor").value = l.code; $("#sampleSelect").value = "hello"; $("#consoleOutput").textContent = "Lesson code loaded. Demo mode supports only the built-in samples."; };
+  $("#tryLesson").onclick = () => { location.hash = "#playground"; setTimeout(() => { $("#codeEditor").value = l.code; commitActiveFileEdits(); saveIde(); toast("Lesson code loaded into " + ideProject.activeFile + "."); }, 60); };
+}
+/* --------- built-in Java IDE: a small virtual project (files + folders) saved per-account in localStorage --------- */
+function ideKey() { return "javaverse-ide-" + (currentUser ? currentUser.id : "guest"); }
+function defaultIdeProject() { return { files: [{ path: "Main.java", content: samples.hello.code }], folders: [], activeFile: "Main.java" }; }
+function loadIde() {
+  try {
+    const d = JSON.parse(localStorage.getItem(ideKey()));
+    if (d && Array.isArray(d.files) && d.files.length) return { folders: [], activeFile: d.files[0].path, ...d };
+  } catch {}
+  return defaultIdeProject();
+}
+function saveIde() { try { localStorage.setItem(ideKey(), JSON.stringify(ideProject)); } catch {} }
+function commitActiveFileEdits() {
+  if (!ideProject || !ideProject.activeFile) return;
+  const f = ideProject.files.find(x => x.path === ideProject.activeFile);
+  if (f) f.content = $("#codeEditor").value;
+}
+function buildIdeTree(project) {
+  const root = { folders: {}, files: [] };
+  const ensureFolder = parts => { let node = root; for (const part of parts) { node.folders[part] = node.folders[part] || { folders: {}, files: [] }; node = node.folders[part]; } return node; };
+  project.folders.forEach(fp => ensureFolder(fp.split("/").filter(Boolean)));
+  project.files.forEach(f => { const parts = f.path.split("/").filter(Boolean), name = parts.pop(); ensureFolder(parts).files.push({ name, path: f.path }); });
+  return root;
+}
+function renderIdeTreeNode(node, depth, basePath) {
+  const folderEntries = Object.keys(node.folders).sort((a, b) => a.localeCompare(b));
+  const fileEntries = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+  let html = "";
+  folderEntries.forEach(name => {
+    const p = basePath ? basePath + "/" + name : name;
+    html += `<div class="tree-folder"><span class="tree-folder-row" style="padding-left:${depth * 14}px" data-folder-toggle="${esc(p)}"><span class="tree-caret">▾</span>📁 ${esc(name)}</span><div class="tree-children" data-children="${esc(p)}">${renderIdeTreeNode(node.folders[name], depth + 1, p)}</div></div>`;
+  });
+  fileEntries.forEach(f => {
+    html += `<div class="tree-file ${ideProject.activeFile === f.path ? "active" : ""}" style="padding-left:${depth * 14 + 16}px" data-file="${esc(f.path)}">📄 ${esc(f.name)}<button class="tree-file-del" data-del="${esc(f.path)}" title="Delete file" aria-label="Delete ${esc(f.path)}">✕</button></div>`;
+  });
+  return html;
+}
+function renderFileTree() {
+  $("#fileTree").innerHTML = renderIdeTreeNode(buildIdeTree(ideProject), 0, "") || '<p class="muted small">No files yet — create one below.</p>';
+  $$("#fileTree [data-file]").forEach(el => el.addEventListener("click", e => { if (e.target.closest("[data-del]")) return; openIdeFile(el.dataset.file); }));
+  $$("#fileTree [data-del]").forEach(b => b.addEventListener("click", e => {
+    e.stopPropagation();
+    if (ideProject.files.length <= 1) return toast("Keep at least one file in the project.");
+    if (!confirm(`Delete ${b.dataset.del}? This can't be undone.`)) return;
+    commitActiveFileEdits();
+    ideProject.files = ideProject.files.filter(f => f.path !== b.dataset.del);
+    if (ideProject.activeFile === b.dataset.del) ideProject.activeFile = ideProject.files[0].path;
+    saveIde(); openIdeFile(ideProject.activeFile); toast("File deleted.");
+  }));
+  $$("#fileTree [data-folder-toggle]").forEach(el => el.addEventListener("click", () => {
+    const kids = $(`[data-children="${CSS.escape(el.dataset.folderToggle)}"]`);
+    kids.classList.toggle("collapsed");
+    el.querySelector(".tree-caret").textContent = kids.classList.contains("collapsed") ? "▸" : "▾";
+  }));
+}
+function openIdeFile(p) {
+  commitActiveFileEdits();
+  const f = ideProject.files.find(x => x.path === p) || ideProject.files[0];
+  ideProject.activeFile = f.path;
+  $("#codeEditor").value = f.content;
+  $("#activeFileName").textContent = f.path;
+  renderFileTree();
+  saveIde();
+}
+function openFileModal(mode) {
+  fileModalMode = mode;
+  $("#fileModalTitle").textContent = mode === "file" ? "New file" : "New folder";
+  $("#fileModalLabel").childNodes[0].nodeValue = mode === "file" ? "File name" : "Folder name";
+  $("#fileModalInput").placeholder = mode === "file" ? "e.g. Helper.java or utils/Helper.java" : "e.g. utils or models/data";
+  $("#fileModalInput").value = "";
+  hideBox("#fileModalMessage");
+  $("#fileModal").classList.remove("hidden");
+  setTimeout(() => $("#fileModalInput").focus(), 50);
+}
+$("#fileModalClose").onclick = () => $("#fileModal").classList.add("hidden");
+$("#fileModal").addEventListener("click", e => { if (e.target.id === "fileModal") $("#fileModal").classList.add("hidden"); });
+$("#fileModalForm").addEventListener("submit", e => {
+  e.preventDefault();
+  let name = $("#fileModalInput").value.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!name) return showBox("#fileModalMessage", "Enter a name.");
+  if (!/^[A-Za-z0-9_\-./]+$/.test(name)) return showBox("#fileModalMessage", "Use only letters, numbers, dashes, underscores, and / for folders.");
+  if (fileModalMode === "file") {
+    if (!/\.java$/i.test(name)) name += ".java";
+    if (ideProject.files.some(f => f.path === name)) return showBox("#fileModalMessage", "A file with that path already exists.");
+    const className = name.split("/").pop().replace(/\.java$/i, "");
+    commitActiveFileEdits();
+    ideProject.files.push({ path: name, content: `public class ${className} {\n    public static void main(String[] args) {\n        \n    }\n}` });
+    openIdeFile(name);
+    toast("File created.");
+  } else {
+    if (!ideProject.folders.includes(name)) ideProject.folders.push(name);
+    saveIde(); renderFileTree();
+    toast("Folder created.");
+  }
+  $("#fileModal").classList.add("hidden");
+});
+async function checkIdeStatus() {
+  try {
+    const d = await api("/api/ide/status");
+    if (d.javaAvailable) {
+      $("#ideNotice").innerHTML = '<span>✓</span><div><strong>Real Java compiler connected</strong><p>Your code actually compiles and runs on a real JDK on the server. Add files and folders from the panel on the left, then press Run.</p></div>';
+      $("#outputStatusLabel").textContent = "Real JDK";
+    } else {
+      $("#ideNotice").innerHTML = '<span>ⓘ</span><div><strong>Java compiler not installed on this server</strong><p>Ask whoever deployed JavaVerse to install a JDK (see README / Dockerfile). Until then, Run will show this message instead of program output.</p></div>';
+      $("#outputStatusLabel").textContent = "No compiler";
+    }
+  } catch { $("#outputStatusLabel").textContent = "Unknown"; }
+}
+async function runIdeProject() {
+  commitActiveFileEdits(); saveIde();
+  const files = ideProject.files.map(f => ({ path: f.path, content: f.content }));
+  const btn = $("#runCode");
+  $("#consoleOutput").innerHTML = '<span class="output-muted">Compiling and running…</span>';
+  btn.disabled = true;
+  try {
+    const data = await api("/api/ide/run", { method: "POST", body: JSON.stringify({ files, entry: ideProject.activeFile, stdin: $("#stdinBox").value }) });
+    if (data.stage === "compile") $("#consoleOutput").innerHTML = `<span class="output-bad">Compile error —</span>\n${esc(data.output)}`;
+    else { $("#consoleOutput").textContent = data.output || "(no output)"; if (data.timedOut) toast("Program timed out."); }
+  } catch (err) { $("#consoleOutput").innerHTML = `<span class="output-bad">${esc(err.message)}</span>`; }
+  finally { btn.disabled = false; }
 }
 function initPlayground() {
-  $("#codeEditor").value = samples.hello.code;
-  $("#sampleSelect").addEventListener("change", () => { $("#codeEditor").value = samples[$("#sampleSelect").value].code; $("#consoleOutput").innerHTML = '<span class="output-muted">Sample loaded. Select “Run demo” to view its example output.</span>'; });
-  $("#resetCode").onclick = () => { $("#codeEditor").value = samples[$("#sampleSelect").value].code; toast("Sample reset."); };
+  ideProject = loadIde();
+  if (!ideProject.files.some(f => f.path === ideProject.activeFile)) ideProject.activeFile = ideProject.files[0].path;
+  renderFileTree();
+  $("#codeEditor").value = (ideProject.files.find(f => f.path === ideProject.activeFile) || ideProject.files[0]).content;
+  $("#activeFileName").textContent = ideProject.activeFile;
+  checkIdeStatus();
+  let ideSaveTimer;
+  $("#codeEditor").addEventListener("input", () => { commitActiveFileEdits(); clearTimeout(ideSaveTimer); ideSaveTimer = setTimeout(saveIde, 400); });
+  $("#sampleSelect").addEventListener("change", () => {
+    const v = $("#sampleSelect").value; if (!v) return;
+    $("#codeEditor").value = samples[v].code; commitActiveFileEdits(); saveIde();
+    $("#sampleSelect").value = "";
+    toast("Sample inserted into " + ideProject.activeFile + ".");
+  });
+  $("#resetCode").onclick = () => { if (!confirm("Reset the whole project back to the Main.java starter? This clears all your files and folders in this browser.")) return; ideProject = defaultIdeProject(); saveIde(); renderFileTree(); openIdeFile(ideProject.activeFile); toast("Project reset."); };
   $("#clearOutput").onclick = () => { $("#consoleOutput").innerHTML = '<span class="output-muted">Console cleared.</span>'; };
-  $("#runCode").onclick = () => { const sample = samples[$("#sampleSelect").value]; if ($("#codeEditor").value.trim() !== sample.code.trim()) { $("#consoleOutput").textContent = "This starter editor does not compile custom code. The displayed output is only a demo for the selected built-in sample. Connect a Java compiler/runtime to execute edits."; return; } $("#consoleOutput").textContent = sample.output; toast("Displayed built-in demo output."); };
+  $("#runCode").onclick = runIdeProject;
+  $("#newFileBtn").onclick = () => openFileModal("file");
+  $("#newFolderBtn").onclick = () => openFileModal("folder");
 }
 function renderChallenges() {
   $("#challengeGrid").innerHTML = challenges.map(c => `<article class="challenge-card ${state.solved.includes(c.id) ? "completed" : ""}"><div class="challenge-top"><span class="challenge-symbol">${state.solved.includes(c.id) ? "✓" : "⚡"}</span><span class="pill ${c.level === "Easy" ? "beginner" : "intermediate"}">${c.level}</span></div><h3>${c.title}</h3><p>${c.desc}</p><div class="lesson-card-bottom"><span>${c.topic}</span><span>${state.solved.includes(c.id) ? "Solved ✓" : "Challenge " + String(c.id).padStart(2, "0")}</span></div><button class="btn btn-secondary" data-challenge="${c.id}">${state.solved.includes(c.id) ? "Review challenge" : "Try challenge"} →</button></article>`).join("");
@@ -236,19 +426,49 @@ function showChallenge(id) {
     else $("#challengeFeedback").innerHTML = `<div class="feedback bad">Not an exact match yet. Check your syntax or use the hint. This simple checker compares with one sample answer, so other valid solutions may not be recognized.</div>`;
   };
 }
+function shuffle(arr) { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]]; } return a; }
+const QUIZ_ROUND_SIZE = 5;
+const LEVEL_META = {
+  beginner: { icon: "☕", cls: "beginner", title: "Beginner", desc: "Java basics: syntax, variables, printing, and your first programs." },
+  intermediate: { icon: "ƒ", cls: "intermediate", title: "Intermediate", desc: "Control flow, methods, arrays, classes, and object-oriented basics." },
+  advanced: { icon: "▦", cls: "advanced", title: "Advanced", desc: "Collections, exceptions, interfaces, and trickier Java behavior." }
+};
+function renderQuizLevels() {
+  $("#quizLevels").innerHTML = quizLevels.map(lv => {
+    const meta = LEVEL_META[lv.id] || { icon: "☷", cls: "beginner", title: lv.title, desc: "" };
+    const best = state.bestScoreByLevel ? state.bestScoreByLevel[lv.id] : null;
+    return `<article class="quiz-level-card"><div class="quiz-level-icon ${meta.cls}">${meta.icon}</div><h3>${esc(lv.title)}</h3><p>${esc(lv.desc)}</p><div class="quiz-level-best">${lv.questions.length} questions in the pool • Best: ${best != null ? best + "/" + QUIZ_ROUND_SIZE : "—"}</div><button class="btn btn-primary" data-start-level="${lv.id}">Start ${esc(lv.title)} →</button></article>`;
+  }).join("");
+  $$("[data-start-level]").forEach(b => b.onclick = () => startQuiz(b.dataset.startLevel));
+}
+function startQuiz(levelId) {
+  const lv = quizLevels.find(l => l.id === levelId); if (!lv) return;
+  quizLevelId = levelId;
+  quizPool = shuffle(lv.questions).slice(0, Math.min(QUIZ_ROUND_SIZE, lv.questions.length));
+  currentQuiz = 0; quizAnswers = [];
+  $("#quizLevelPill").textContent = (LEVEL_META[levelId]?.title || lv.title).toUpperCase();
+  $("#quizLevels").classList.add("hidden");
+  $("#quizCard").classList.remove("hidden");
+  renderQuiz();
+}
+$("#quizBackToLevels").onclick = () => { $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden"); renderQuizLevels(); };
 function renderQuiz() {
   const content = $("#quizContent");
-  if (currentQuiz >= quizQuestions.length) {
-    const score = quizAnswers.reduce((n, a, i) => n + (a === quizQuestions[i].correct ? 1 : 0), 0);
-    state.bestScore = Math.max(state.bestScore ?? 0, score); saveState();
+  if (currentQuiz >= quizPool.length) {
+    const score = quizAnswers.reduce((n, a, i) => n + (a === quizPool[i].correct ? 1 : 0), 0);
+    state.bestScoreByLevel = state.bestScoreByLevel || {};
+    state.bestScoreByLevel[quizLevelId] = Math.max(state.bestScoreByLevel[quizLevelId] ?? 0, score);
+    saveState();
     $("#quizProgressText").textContent = "QUIZ COMPLETE"; $("#quizProgressBar").style.width = "100%";
-    content.innerHTML = `<div class="quiz-result"><div class="result-score">${score}/5</div><h2>${score === 5 ? "Perfect score!" : score >= 3 ? "Nice work!" : "Keep learning!"}</h2><p>You answered ${score} of 5 questions correctly. Review lessons and try again to improve your score.</p><button class="btn btn-primary" id="retryQuiz">Try again ↻</button></div>`;
-    $("#retryQuiz").onclick = () => { currentQuiz = 0; quizAnswers = []; renderQuiz(); }; return;
+    content.innerHTML = `<div class="quiz-result"><div class="result-score">${score}/${quizPool.length}</div><h2>${score === quizPool.length ? "Perfect score!" : score >= Math.ceil(quizPool.length * 0.6) ? "Nice work!" : "Keep learning!"}</h2><p>You answered ${score} of ${quizPool.length} questions correctly. Try again for a fresh set of questions from this level's pool.</p><div class="detail-actions"><button class="btn btn-primary" id="retryQuiz">Try again ↻</button><button class="btn btn-secondary" id="otherLevel">Choose another level</button></div></div>`;
+    $("#retryQuiz").onclick = () => startQuiz(quizLevelId);
+    $("#otherLevel").onclick = () => $("#quizBackToLevels").click();
+    return;
   }
-  const q = quizQuestions[currentQuiz], chosen = quizAnswers[currentQuiz];
-  $("#quizProgressText").textContent = `QUESTION ${currentQuiz + 1} OF ${quizQuestions.length}`;
-  $("#quizProgressBar").style.width = `${(currentQuiz + 1) / quizQuestions.length * 100}%`;
-  content.innerHTML = `<h2 class="quiz-question">${q.q}</h2><div class="quiz-options">${q.opts.map((o, i) => `<button class="quiz-option ${chosen !== undefined && i === q.correct ? "correct" : chosen === i && i !== q.correct ? "wrong" : ""}" data-option="${i}" ${chosen !== undefined ? "disabled" : ""}><span class="option-letter">${String.fromCharCode(65 + i)}</span>${o}</button>`).join("")}</div>${chosen !== undefined ? `<div class="quiz-explanation">${chosen === q.correct ? "Correct! " : "Not quite. "}${q.why}</div>` : ""}<div class="quiz-controls"><span class="muted small">${chosen === undefined ? "Choose the best answer." : "Answer recorded."}</span>${chosen !== undefined ? `<button class="btn btn-primary" id="nextQuestion">${currentQuiz === quizQuestions.length - 1 ? "See results" : "Next question →"}</button>` : ""}</div>`;
+  const q = quizPool[currentQuiz], chosen = quizAnswers[currentQuiz];
+  $("#quizProgressText").textContent = `QUESTION ${currentQuiz + 1} OF ${quizPool.length}`;
+  $("#quizProgressBar").style.width = `${(currentQuiz + 1) / quizPool.length * 100}%`;
+  content.innerHTML = `<h2 class="quiz-question">${esc(q.q)}</h2><div class="quiz-options">${q.opts.map((o, i) => `<button class="quiz-option ${chosen !== undefined && i === q.correct ? "correct" : chosen === i && i !== q.correct ? "wrong" : ""}" data-option="${i}" ${chosen !== undefined ? "disabled" : ""}><span class="option-letter">${String.fromCharCode(65 + i)}</span>${esc(o)}</button>`).join("")}</div>${chosen !== undefined ? `<div class="quiz-explanation">${chosen === q.correct ? "Correct! " : "Not quite. "}${esc(q.why)}</div>` : ""}<div class="quiz-controls"><span class="muted small">${chosen === undefined ? "Choose the best answer." : "Answer recorded."}</span>${chosen !== undefined ? `<button class="btn btn-primary" id="nextQuestion">${currentQuiz === quizPool.length - 1 ? "See results" : "Next question →"}</button>` : ""}</div>`;
   $$("[data-option]").forEach(b => b.onclick = () => { quizAnswers[currentQuiz] = Number(b.dataset.option); renderQuiz(); });
   if (chosen !== undefined) $("#nextQuestion").onclick = () => { currentQuiz++; renderQuiz(); };
 }
@@ -262,13 +482,24 @@ function renderProjects() {
     $("#projectGrid").after(overlay); overlay.querySelector("button").onclick = () => overlay.remove(); overlay.scrollIntoView({ behavior: "smooth", block: "start" });
   });
 }
+function renderConceptAlpha(pool) {
+  const available = new Set(pool.map(c => (c.title.trim()[0] || "").toUpperCase()).filter(l => /[A-Z]/.test(l)));
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+  $("#conceptAlpha").innerHTML = `<button class="alpha-btn ${conceptLetter ? "" : "active"}" data-letter="" title="Show all letters">All</button>` +
+    letters.map(l => `<button class="alpha-btn ${available.has(l) ? "has" : "disabled"} ${conceptLetter === l ? "active" : ""}" data-letter="${l}" ${available.has(l) ? "" : "disabled"}>${l}</button>`).join("");
+  $$("#conceptAlpha [data-letter]").forEach(b => b.onclick = () => { conceptLetter = b.dataset.letter; renderConcepts(); });
+}
 function renderConcepts() {
   const sel = $("#conceptCategory");
   if (sel.options.length === 1) [...new Set(javaConcepts.map(c => c.category))].sort().forEach(c => { const o = document.createElement("option"); o.value = c; o.textContent = c; sel.appendChild(o); });
   const search = ($("#conceptSearch").value || "").trim().toLowerCase(), category = sel.value || "all";
-  const matches = javaConcepts.filter(c => (category === "all" || c.category === category) && [c.title, c.category, c.tag, c.definition, c.syntax, c.example, c.note].join(" ").toLowerCase().includes(search));
-  $("#conceptCount").textContent = `${matches.length} concept${matches.length === 1 ? "" : "s"}`;
-  $("#conceptsGrid").innerHTML = matches.map(c => `<article class="concept-card"><div class="concept-card-top"><span class="concept-category">${esc(c.category)}</span><span class="concept-tag">${esc(c.tag)}</span></div><h3>${esc(c.title)}</h3><p>${esc(c.definition)}</p><div class="concept-label">SYNTAX</div><pre><code>${esc(c.syntax)}</code></pre><div class="concept-label">EXAMPLE</div><pre><code>${esc(c.example)}</code></pre><div class="concept-output"><span>OUTPUT / RESULT</span><code>${esc(c.output)}</code></div><p class="concept-note">${esc(c.note)}</p></article>`).join("") || '<div class="concept-empty">No concepts match that search. Try another keyword or choose All categories.</div>';
+  const byCategory = javaConcepts.filter(c => category === "all" || c.category === category);
+  renderConceptAlpha(byCategory);
+  const matches = byCategory
+    .filter(c => (!conceptLetter || c.title.trim().toUpperCase().startsWith(conceptLetter)) && [c.title, c.category, c.tag, c.definition, c.syntax, c.example, c.note].join(" ").toLowerCase().includes(search))
+    .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }));
+  $("#conceptCount").textContent = `${matches.length} concept${matches.length === 1 ? "" : "s"}${conceptLetter ? " • “" + conceptLetter + "”" : ""}`;
+  $("#conceptsGrid").innerHTML = matches.map(c => `<article class="concept-card"><div class="concept-card-top"><span class="concept-category">${esc(c.category)}</span><span class="concept-tag">${esc(c.tag)}</span></div><h3>${esc(c.title)}</h3><p>${esc(c.definition)}</p><div class="concept-label">SYNTAX</div><pre><code>${esc(c.syntax)}</code></pre><div class="concept-label">EXAMPLE</div><pre><code>${esc(c.example)}</code></pre><div class="concept-output"><span>OUTPUT / RESULT</span><code>${esc(c.output)}</code></div><p class="concept-note">${esc(c.note)}</p></article>`).join("") || '<div class="concept-empty">No concepts match that search. Try another keyword, letter, or choose All categories.</div>';
 }
 function initLearning() {
   initPlayground(); renderProjects();
@@ -277,7 +508,7 @@ function initLearning() {
   $("#conceptSearch").addEventListener("input", renderConcepts);
   $("#conceptCategory").addEventListener("change", renderConcepts);
   $("#focusSearch").onclick = () => { location.hash = "#learn"; setTimeout(() => $("#lessonSearch").focus(), 80); };
-  $("#resetProgress").onclick = () => { if (confirm("Reset all JavaVerse progress saved on this device for your account?")) { state = { completed: [], solved: [], bestScore: null }; saveState(); renderFeatured(); renderLessons(); renderChallenges(); toast("Progress reset."); } };
+  $("#resetProgress").onclick = () => { if (confirm("Reset all JavaVerse progress saved on this device for your account?")) { state = freshState(); saveState(); renderFeatured(); renderLessons(); renderChallenges(); renderQuizLevels(); toast("Progress reset."); } };
 }
 document.addEventListener("keydown", e => {
   if (!currentUser) return;

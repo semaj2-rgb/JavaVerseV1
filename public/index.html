@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<link rel="icon" id="favicon" href="data:,">
 </head>
 <body>
 
@@ -137,13 +138,33 @@
 
       <!-- PLAYGROUND -->
       <section class="page" id="page-playground">
-        <div class="page-intro"><div class="eyebrow">EXPERIMENT & EXPLORE</div><h1>Code playground<span>.</span></h1><p>Edit the sample Java code and explore how a program is structured.</p></div>
-        <div class="notice"><span>ⓘ</span><div><strong>Demo editor — no Java compiler connected</strong><p>The Run button demonstrates output for the built-in sample programs. It does not compile arbitrary Java code. Connect a real Java execution backend, or run Java locally with a JDK, to execute custom programs.</p></div></div>
+        <div class="page-intro"><div class="eyebrow">EXPERIMENT & EXPLORE</div><h1>Code playground<span>.</span></h1><p>A real, built-in Java IDE. Create files and folders, write Java, and run it for real.</p></div>
+        <div class="notice" id="ideNotice"><span>ⓘ</span><div><strong>Checking for a Java compiler…</strong><p>One moment.</p></div></div>
         <div class="playground">
-          <div class="editor-panel"><div class="panel-top"><div class="window-dots"><i></i><i></i><i></i></div><span> Main.java</span><select id="sampleSelect" aria-label="Choose code sample"><option value="hello">Hello World</option><option value="variables">Variables</option><option value="loop">For loop</option><option value="condition">If / else</option><option value="method">Methods</option></select></div><textarea id="codeEditor" spellcheck="false" aria-label="Java code editor"></textarea><div class="editor-footer"><span><span class="status-dot"></span> Java syntax sample</span><div><button class="btn btn-quiet" id="resetCode">Reset</button><button class="btn btn-primary" id="runCode">▶ Run demo</button></div></div></div>
-          <div class="output-panel"><div class="panel-top"><span class="output-title"><span class="terminal-icon">›_</span> Console output</span><button id="clearOutput" class="icon-button" title="Clear output">⌫</button></div><pre id="consoleOutput"><span class="output-muted">Output will appear here when you run a sample.</span></pre><div class="output-bottom"><span class="status-dot"></span> Demo mode <span class="muted">•</span> No external compiler</div></div>
+          <div class="file-panel">
+            <div class="panel-top"><span>▣ Project files</span></div>
+            <div class="file-tree" id="fileTree"></div>
+            <div class="file-actions">
+              <button class="btn btn-quiet" id="newFileBtn" type="button">+ File</button>
+              <button class="btn btn-quiet" id="newFolderBtn" type="button">+ Folder</button>
+            </div>
+            <div class="file-actions file-actions-sample">
+              <select id="sampleSelect" aria-label="Insert a sample into the open file">
+                <option value="">Insert a sample…</option>
+                <option value="hello">Hello World</option>
+                <option value="variables">Variables</option>
+                <option value="loop">For loop</option>
+                <option value="condition">If / else</option>
+                <option value="method">Methods</option>
+              </select>
+            </div>
+          </div>
+          <div class="editor-panel"><div class="panel-top"><div class="window-dots"><i></i><i></i><i></i></div><span id="activeFileName">Main.java</span></div><textarea id="codeEditor" spellcheck="false" aria-label="Java code editor"></textarea>
+            <div class="stdin-row"><label for="stdinBox">Program input <small>(optional — lines your code's Scanner will read)</small></label><textarea id="stdinBox" rows="2" placeholder="e.g.&#10;Alex&#10;18"></textarea></div>
+            <div class="editor-footer"><span><span class="status-dot"></span> <span id="editorStatusLabel">Java project</span></span><div><button class="btn btn-quiet" id="resetCode">Reset project</button><button class="btn btn-primary" id="runCode">▶ Run</button></div></div></div>
+          <div class="output-panel"><div class="panel-top"><span class="output-title"><span class="terminal-icon">›_</span> Console output</span><button id="clearOutput" class="icon-button" title="Clear output">⌫</button></div><pre id="consoleOutput"><span class="output-muted">Output will appear here when you run your project.</span></pre><div class="output-bottom"><span class="status-dot"></span> <span id="outputStatusLabel">Checking compiler…</span></div></div>
         </div>
-        <div class="tip-card"><span>✦</span><div><strong>Tip: Read the code from top to bottom.</strong><p>Java applications often define a class, then a <code>main</code> method where execution begins.</p></div></div>
+        <div class="tip-card"><span>✦</span><div><strong>Tip: give every file's public class the same name as the file.</strong><p><code>Helper.java</code> should contain <code>public class Helper { ... }</code>. Keep all files in the default package (no <code>package</code> statement) — this browser IDE doesn't support package folders yet.</p></div></div>
       </section>
 
       <!-- PRACTICE -->
@@ -155,9 +176,10 @@
 
       <!-- QUIZ -->
       <section class="page" id="page-quiz">
-        <div class="page-intro"><div class="eyebrow">CHECK YOUR KNOWLEDGE</div><h1>Quick quiz<span>.</span></h1><p>Five questions, instant feedback, and explanations to help you learn.</p></div>
-        <div class="quiz-card" id="quizCard">
-          <div class="quiz-top"><span class="pill">JAVA FUNDAMENTALS</span><span id="quizProgressText">QUESTION 1 OF 5</span></div>
+        <div class="page-intro"><div class="eyebrow">CHECK YOUR KNOWLEDGE</div><h1>Quick quiz<span>.</span></h1><p>Pick a level, then answer five questions pulled from a bigger pool each time — with instant feedback and explanations.</p></div>
+        <div class="quiz-levels" id="quizLevels"></div>
+        <div class="quiz-card hidden" id="quizCard">
+          <div class="quiz-top"><button class="btn btn-quiet btn-tiny" id="quizBackToLevels">← Levels</button><span class="pill" id="quizLevelPill">JAVA FUNDAMENTALS</span><span id="quizProgressText">QUESTION 1 OF 5</span></div>
           <div class="quiz-progress"><span id="quizProgressBar"></span></div>
           <div id="quizContent"></div>
         </div>
@@ -167,6 +189,7 @@
       <section class="page" id="page-reference">
         <div class="page-intro"><div class="eyebrow">QUICK LOOKUP</div><h1>Java concepts<span>.</span></h1><p>Look up Java terms, built-in methods, syntax, and examples. Try <code>Math.pow()</code> or <code>Math.sqrt()</code>.</p></div>
         <div class="concept-tools"><input id="conceptSearch" type="search" placeholder="Search: Math.sqrt, loops, arrays…" aria-label="Search Java concepts"><select id="conceptCategory" aria-label="Filter concepts by category"><option value="all">All categories</option></select><span class="concept-count" id="conceptCount">0 concepts</span></div>
+        <div class="concept-alpha" id="conceptAlpha" aria-label="Jump to letter"></div>
         <div class="concept-grid" id="conceptsGrid"></div>
         <p class="concept-footnote">Tip: Java is case-sensitive. Write <code>Math.sqrt(25)</code>, not <code>math.sqrt(25)</code>. The class name <code>Math</code> starts with a capital M.</p>
       </section>
@@ -244,8 +267,24 @@
       </section>
 
     </div>
-    <footer class="footer"><span>© 2026 JavaVerse</span><span>Made for curious minds <span class="footer-heart">♥</span></span><a href="https://dev.java/learn/" target="_blank" rel="noreferrer">Official Java learning resources ↗</a></footer>
+    <footer class="footer">
+      <span>© 2026 JavaVerse</span>
+      <span>Made for curious minds <span class="footer-heart">♥</span></span>
+      <span class="footer-credit">Built by James Patrick M. Malangyaon
+        <a class="social-badge" href="https://www.facebook.com/itsjamessssspatrick" target="_blank" rel="noreferrer" aria-label="James on Facebook" title="Facebook">f</a>
+        <a class="social-badge" href="https://www.instagram.com/m1ster_star/" target="_blank" rel="noreferrer" aria-label="James on Instagram" title="Instagram">◎</a>
+      </span>
+      <a href="https://dev.java/learn/" target="_blank" rel="noreferrer">Official Java learning resources ↗</a>
+    </footer>
   </main>
+
+  <button class="back-to-top" id="backToTop" aria-label="Back to top" title="Back to top">
+    <svg viewBox="0 0 44 44" aria-hidden="true">
+      <circle class="ring-track" cx="22" cy="22" r="19"></circle>
+      <circle class="ring-fill" id="backToTopRing" cx="22" cy="22" r="19"></circle>
+    </svg>
+    <span class="back-to-top-arrow">↑</span>
+  </button>
 </div>
 
 <!-- Manage-user modal (admin) -->
@@ -271,6 +310,18 @@
       <button class="btn btn-danger" id="banBtn">Ban this account</button>
       <p class="muted small" id="banNote">Banning signs the user out immediately and blocks sign-in until you unban them.</p>
     </div>
+  </div>
+</div>
+
+<!-- New file / new folder modal (code playground) -->
+<div class="modal-back hidden" id="fileModal" role="dialog" aria-modal="true" aria-labelledby="fileModalTitle">
+  <div class="modal file-modal">
+    <div class="modal-head"><div><div class="eyebrow">PROJECT FILES</div><h2 id="fileModalTitle">New file</h2></div><button class="btn btn-quiet" id="fileModalClose" aria-label="Close">✕</button></div>
+    <div id="fileModalMessage" class="message hidden"></div>
+    <form id="fileModalForm">
+      <label id="fileModalLabel">File name<input id="fileModalInput" placeholder="e.g. Helper.java or utils/Helper.java" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <button class="btn btn-primary full" type="submit">Create</button>
+    </form>
   </div>
 </div>
 

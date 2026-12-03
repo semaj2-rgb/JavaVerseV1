@@ -2,12 +2,14 @@ require("dotenv").config();
 const express = require("express");
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const Database = require("better-sqlite3");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
+const { spawn, spawnSync } = require("child_process");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -107,7 +109,7 @@ if (existingAdmin) {
 
 app.disable("x-powered-by");
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "20kb" }));
+app.use(express.json({ limit: "500kb" })); // raised from 20kb so the built-in IDE can submit multi-file Java projects (JSON-escaping overhead means the raw body needs headroom above the 300KB project limit below)
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -166,6 +168,133 @@ app.get("/api/content/:file", requireAuth, (req, res) => {
   if (!name) return res.status(404).json({ error: "Not found." });
   res.set("Cache-Control", "no-store");
   res.type("application/javascript").sendFile(path.join(__dirname, "protected", name));
+});
+
+/* ------------------------------ BUILT-IN JAVA IDE ------------------------------ */
+// Compiles and runs real, user-submitted Java projects with a real JDK (javac + java).
+// Requires a JDK on PATH (see README). Gracefully reports 503 if one isn't installed.
+function detectJava() {
+  try {
+    const jc = spawnSync("javac", ["-version"], { timeout: 5000 });
+    const jr = spawnSync("java", ["-version"], { timeout: 5000 });
+    return !jc.error && !jr.error && jc.status === 0 && jr.status === 0;
+  } catch { return false; }
+}
+const JAVA_AVAILABLE = detectJava();
+console.log(JAVA_AVAILABLE
+  ? "Java compiler detected (javac/java on PATH). The built-in IDE's Run button is enabled."
+  : "NOTE: javac/java were not found on PATH. The built-in IDE's Run button will report 'Java compiler not installed' until a JDK is added (see README / Dockerfile).");
+
+const runLimiter = rateLimit({ windowMs: 5 * 60 * 1000, limit: 40, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "You're running code too frequently. Wait a few minutes and try again." } });
+
+const IDE_MAX_FILES = 40;
+const IDE_MAX_FILE_BYTES = 60 * 1024;
+const IDE_MAX_TOTAL_BYTES = 300 * 1024;
+const IDE_MAX_OUTPUT_CHARS = 20000;
+const IDE_COMPILE_TIMEOUT_MS = 15000;
+const IDE_RUN_TIMEOUT_MS = 10000;
+
+// Only a safe relative *.java path, no traversal, no absolute paths, no odd characters.
+function safeJavaRelPath(raw) {
+  if (typeof raw !== "string") return null;
+  const p = raw.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!p || p.length > 150 || !/^[A-Za-z0-9_\-./]+\.java$/.test(p)) return null;
+  const parts = p.split("/").filter(Boolean);
+  if (parts.length > 6 || parts.some(seg => seg === "." || seg === "..")) return null;
+  return parts.join("/");
+}
+function trimOutput(s) {
+  s = String(s || "");
+  return s.length > IDE_MAX_OUTPUT_CHARS ? s.slice(0, IDE_MAX_OUTPUT_CHARS) + `\n… output truncated at ${IDE_MAX_OUTPUT_CHARS.toLocaleString()} characters.` : s;
+}
+// Never rejects — always resolves with { code, stdout, stderr, timedOut } so callers don't need try/catch.
+// Bounded to timeoutMs (+ a short grace period): if a killed process leaves an orphaned grandchild
+// holding the stdout/stderr pipes open (observed with shell-wrapped launchers), we still resolve on
+// schedule instead of hanging the HTTP response.
+function runProcess(cmd, args, cwd, stdin, timeoutMs) {
+  return new Promise(resolve => {
+    let settled = false, stdout = "", stderr = "", timedOut = false, child, killTimer, graceTimer;
+    const finish = code => { if (settled) return; settled = true; clearTimeout(killTimer); clearTimeout(graceTimer); resolve({ code, stdout, stderr, timedOut }); };
+    try { child = spawn(cmd, args, { cwd, stdio: ["pipe", "pipe", "pipe"] }); }
+    catch (err) { resolve({ code: null, stdout: "", stderr: String((err && err.message) || err), timedOut: false }); return; }
+    killTimer = setTimeout(() => {
+      timedOut = true;
+      try { child.kill("SIGKILL"); } catch {}
+      graceTimer = setTimeout(() => finish(null), 3000);
+    }, timeoutMs);
+    child.stdout.on("data", d => { if (stdout.length < IDE_MAX_OUTPUT_CHARS * 2) stdout += d.toString(); });
+    child.stderr.on("data", d => { if (stderr.length < IDE_MAX_OUTPUT_CHARS * 2) stderr += d.toString(); });
+    child.on("error", err => { stderr += String((err && err.message) || err); finish(null); });
+    child.on("close", code => finish(code));
+    try { if (stdin) child.stdin.write(String(stdin).slice(0, 20000)); } catch {}
+    try { child.stdin.end(); } catch {}
+  });
+}
+function cleanupDir(dir) { fs.rm(dir, { recursive: true, force: true }, () => {}); }
+
+app.get("/api/ide/status", requireAuth, (req, res) => res.json({ javaAvailable: JAVA_AVAILABLE }));
+
+app.post("/api/ide/run", requireAuth, runLimiter, async (req, res) => {
+  if (!JAVA_AVAILABLE) {
+    return res.status(503).json({
+      error: "No Java compiler (JDK) is installed on this server, so custom code can't be compiled yet. Install a JDK (e.g. Temurin 21) and restart the server — or deploy with the included Dockerfile, which installs one automatically.",
+      javaAvailable: false
+    });
+  }
+  const filesIn = Array.isArray(req.body.files) ? req.body.files : [];
+  const stdin = typeof req.body.stdin === "string" ? req.body.stdin.slice(0, 20000) : "";
+  if (!filesIn.length) return res.status(400).json({ error: "No files to run. Create at least one .java file." });
+  if (filesIn.length > IDE_MAX_FILES) return res.status(400).json({ error: `A run is limited to ${IDE_MAX_FILES} files.` });
+
+  const clean = [];
+  let totalBytes = 0;
+  for (const f of filesIn) {
+    const rel = safeJavaRelPath(f && f.path);
+    if (!rel) return res.status(400).json({ error: `Invalid file name: ${f && f.path}. Use letters, numbers, dashes, underscores, and folders, ending in .java.` });
+    const content = typeof f.content === "string" ? f.content : "";
+    const bytes = Buffer.byteLength(content, "utf8");
+    if (bytes > IDE_MAX_FILE_BYTES) return res.status(400).json({ error: `${rel} is larger than the ${Math.round(IDE_MAX_FILE_BYTES / 1024)}KB per-file limit.` });
+    totalBytes += bytes;
+    clean.push({ rel, content });
+  }
+  if (totalBytes > IDE_MAX_TOTAL_BYTES) return res.status(400).json({ error: `This project is larger than the ${Math.round(IDE_MAX_TOTAL_BYTES / 1024)}KB total limit.` });
+
+  const entryRel = safeJavaRelPath(req.body.entry);
+  const entryFile = clean.find(f => f.rel === entryRel) || clean[0];
+  const classMatch = entryFile.content.match(/public\s+(?:final\s+|abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+  const mainClass = classMatch ? classMatch[1] : path.basename(entryFile.rel, ".java");
+
+  const tmpRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jv-run-"));
+  try {
+    for (const f of clean) {
+      const abs = path.join(tmpRoot, f.rel);
+      if (!(abs + path.sep).startsWith(tmpRoot + path.sep)) continue; // belt-and-braces traversal guard
+      await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+      await fs.promises.writeFile(abs, f.content, "utf8");
+    }
+  } catch {
+    cleanupDir(tmpRoot);
+    return res.status(500).json({ error: "Could not prepare the project to run." });
+  }
+
+  const compile = await runProcess("javac", ["-d", ".", "-encoding", "UTF-8", ...clean.map(f => f.rel)], tmpRoot, "", IDE_COMPILE_TIMEOUT_MS);
+  if (compile.code === null && !compile.timedOut) {
+    cleanupDir(tmpRoot);
+    return res.status(500).json({ error: "Could not start the Java compiler." + (compile.stderr ? " (" + compile.stderr + ")" : "") });
+  }
+  if (compile.timedOut || compile.code !== 0) {
+    cleanupDir(tmpRoot);
+    return res.json({ ok: false, stage: "compile", javaAvailable: true, output: compile.timedOut ? "Compilation timed out." : trimOutput(compile.stderr || compile.stdout || "Compilation failed.") });
+  }
+
+  const run = await runProcess("java", ["-Xmx128m", "-XX:+UseSerialGC", "-cp", ".", mainClass], tmpRoot, stdin, IDE_RUN_TIMEOUT_MS);
+  cleanupDir(tmpRoot);
+  if (run.code === null && !run.timedOut) return res.status(500).json({ error: "Could not run the compiled program." + (run.stderr ? " (" + run.stderr + ")" : "") });
+
+  res.json({
+    ok: run.code === 0 && !run.timedOut, stage: "run", javaAvailable: true, exitCode: run.code, timedOut: run.timedOut,
+    output: run.timedOut ? trimOutput(run.stdout) + `\n… program timed out after ${IDE_RUN_TIMEOUT_MS / 1000}s (an infinite loop?) and was stopped.` : trimOutput(run.stdout + (run.stderr ? "\n" + run.stderr : ""))
+  });
 });
 
 app.post("/api/signup", authLimiter, (req, res) => {

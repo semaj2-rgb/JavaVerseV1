@@ -142,3 +142,101 @@ td .btn{padding:6px 9px;font-size:9px}
 
 /* keep the J and V side by side in the logo mark */
 .brand-mark{display:flex;align-items:center;justify-content:center}
+
+/* ============================================================
+   JavaVerse v2 additions: built-in IDE, quiz levels, concept A-Z,
+   back-to-top, footer social links, logo mark, motion.
+   Appended as its own section (existing rules above are left
+   untouched) — later rules win on any overlapping property.
+   ============================================================ */
+
+/* --- logo mark (SVG injected by app.js into every .brand-mark) --- */
+.brand-mark svg{width:100%;height:100%;display:block}
+
+/* --- built-in IDE: three-pane playground --- */
+.playground{grid-template-columns:180px 1.15fr .85fr;grid-template-areas:"files editor output"}
+.playground>.file-panel{grid-area:files}
+.playground>.editor-panel{grid-area:editor}
+.playground>.output-panel{grid-area:output}
+.file-panel{min-width:0;background:#111419;border:1px solid #2b3039;border-radius:13px;overflow:hidden;display:flex;flex-direction:column}
+.file-tree{flex:1;overflow:auto;padding:9px 6px;font-size:11px;min-height:120px}
+.tree-folder-row,.tree-file{display:flex;align-items:center;gap:6px;padding:6px 7px;border-radius:7px;cursor:pointer;color:#b8bfc9;white-space:nowrap}
+.tree-folder-row:hover,.tree-file:hover{background:#1a1e26}
+.tree-file.active{background:#2a2018;color:#ffb05e}
+.tree-caret{font-size:9px;color:#7f8795;width:9px;display:inline-block;flex-shrink:0}
+.tree-children.collapsed{display:none}
+.tree-file-del{margin-left:auto;background:none;border:0;color:#5b6270;font-size:11px;padding:2px 5px;border-radius:5px;opacity:0;transition:opacity .15s,color .15s,background .15s}
+.tree-file:hover .tree-file-del{opacity:1}
+.tree-file-del:hover{color:#f0908c;background:#2a1a18}
+.file-actions{display:flex;gap:7px;padding:9px;border-top:1px solid #2b3039}
+.file-actions .btn{flex:1;padding:8px 6px;font-size:9px;white-space:nowrap}
+.file-actions-sample select{width:100%;background:#191c23;color:#c7cbd3;border:1px solid #343a45;border-radius:8px;padding:9px 8px;font-size:9px;outline:none}
+.stdin-row{padding:10px 13px;border-top:1px solid #292e37;background:#0f1115}
+.stdin-row label{display:block;font-size:9px;color:#8d95a3;margin-bottom:6px;font-weight:700}
+.stdin-row label small{color:#636b78;font-weight:400;text-transform:none;letter-spacing:0}
+.stdin-row textarea{width:100%;background:#0d0f13;border:1px solid #2b3039;border-radius:7px;color:#c8d7e5;padding:8px;font:10px/1.6 var(--mono);resize:vertical;outline:none}
+.output-bad{color:#f0908c}
+.file-modal{max-width:420px}
+@media(max-width:1150px){.playground{grid-template-columns:160px 1fr;grid-template-areas:"files editor" "files output"}}
+@media(max-width:800px){.playground{grid-template-columns:1fr;grid-template-areas:"files" "editor" "output"}.file-tree{max-height:170px}}
+
+/* --- quiz levels --- */
+.quiz-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:6px}
+.quiz-level-card{background:linear-gradient(145deg,#171a21,#111419);border:1px solid #2c323c;border-radius:14px;padding:19px;display:flex;flex-direction:column;transition:border-color .2s,transform .2s}
+.quiz-level-card:hover{border-color:#59402b;transform:translateY(-2px)}
+.quiz-level-card h3{margin:12px 0 6px;font-size:15px}
+.quiz-level-card p{font-size:11px;color:#9aa2b0;line-height:1.7;margin:0 0 14px;flex:1}
+.quiz-level-icon{width:35px;height:35px;display:grid;place-items:center;border-radius:10px;font-size:16px}
+.quiz-level-icon.beginner{background:#1a2c26;color:#81d9ae}
+.quiz-level-icon.intermediate{background:#322719;color:#f1bd7d}
+.quiz-level-icon.advanced{background:#301e2c;color:#e3a8ff}
+.quiz-level-best{font-size:9px;color:#7f8795;margin-bottom:12px}
+.quiz-level-card .btn{width:100%}
+.btn-tiny{padding:6px 9px;font-size:9px}
+.quiz-top{flex-wrap:wrap;row-gap:8px}
+@media(max-width:800px){.quiz-levels{grid-template-columns:1fr}}
+
+/* --- Java concepts A-Z rail --- */
+.concept-alpha{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:16px}
+.alpha-btn{min-width:26px;height:26px;padding:0 6px;border-radius:7px;border:1px solid #303640;background:#15181e;color:#838b99;font-size:10px;font-weight:700;transition:transform .15s,border-color .15s,color .15s}
+.alpha-btn.has:hover{border-color:#a7652c;color:#ffb568;transform:translateY(-1px)}
+.alpha-btn.disabled{opacity:.3;cursor:default}
+.alpha-btn.active{background:var(--orange);color:#1d150d;border-color:var(--orange)}
+
+/* --- back-to-top button (fixed, scroll-progress ring) --- */
+.back-to-top{position:fixed;right:26px;bottom:26px;width:50px;height:50px;border-radius:50%;background:#171a20;border:1px solid #343a45;display:grid;place-items:center;z-index:40;opacity:0;pointer-events:none;transform:translateY(14px) scale(.85);transition:opacity .25s,transform .25s,border-color .2s;box-shadow:0 12px 30px #0006}
+.back-to-top.show{opacity:1;pointer-events:auto;transform:translateY(0) scale(1)}
+.back-to-top:hover{border-color:var(--orange);transform:translateY(-3px) scale(1.05)}
+.back-to-top svg{position:absolute;inset:0;width:50px;height:50px;transform:rotate(-90deg)}
+.back-to-top .ring-track{fill:none;stroke:#2b3039;stroke-width:2.5}
+.back-to-top .ring-fill{fill:none;stroke:var(--orange);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:119.4;stroke-dashoffset:119.4;transition:stroke-dashoffset .1s linear}
+.back-to-top-arrow{position:relative;color:var(--orange);font-size:17px;font-weight:800;transition:transform .2s}
+.back-to-top:hover .back-to-top-arrow{transform:translateY(-2px)}
+@media(max-width:800px){.back-to-top{right:16px;bottom:16px;width:44px;height:44px}.back-to-top svg{width:44px;height:44px}}
+
+/* --- footer credit + social badges --- */
+.footer-credit{display:flex;align-items:center;gap:7px;color:#9aa2b0}
+.social-badge{width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:#20232a;border:1px solid #343a45;color:#c6a078;font-size:11px;font-weight:800;transition:transform .2s,background .2s,color .2s,border-color .2s}
+.social-badge:hover{background:var(--orange);color:#1d150d;border-color:var(--orange);transform:translateY(-2px) scale(1.1)}
+
+/* --- motion: a few deliberate, thematic moving pieces (respects reduced-motion below) --- */
+@keyframes jvOrbitA{from{transform:rotate(-25deg)}to{transform:rotate(335deg)}}
+@keyframes jvOrbitB{from{transform:rotate(38deg)}to{transform:rotate(-322deg)}}
+.orbit-one{animation:jvOrbitA 46s linear infinite}
+.orbit-two{animation:jvOrbitB 38s linear infinite}
+@keyframes jvChipFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+.chip-top{animation:jvChipFloat 5.5s ease-in-out infinite}
+.chip-bottom{animation:jvChipFloat 6.5s ease-in-out infinite .4s}
+@keyframes jvSymbolPulse{0%,100%{box-shadow:0 0 65px #f28c2820,inset 0 0 30px #f28c2811}50%{box-shadow:0 0 86px #f28c2838,inset 0 0 40px #f28c2822}}
+.java-symbol{animation:jvSymbolPulse 4s ease-in-out infinite}
+@keyframes jvHeroRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.hero-copy{animation:jvHeroRise .5s ease both}
+.hero-visual{animation:jvHeroRise .6s ease .08s both}
+.nav-link{position:relative;overflow:hidden}
+.nav-link::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;background:var(--orange);transform:scaleY(0);transition:transform .2s}
+.nav-link:hover::before{transform:scaleY(1)}
+@keyframes jvQuizPulse{0%{transform:scale(1)}30%{transform:scale(1.025)}100%{transform:scale(1)}}
+.quiz-option.correct,.quiz-option.wrong{animation:jvQuizPulse .35s ease}
+@keyframes jvPop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.06)}100%{transform:scale(1);opacity:1}}
+.alpha-btn.active{animation:jvPop .25s ease}
+@media(prefers-reduced-motion:reduce){.orbit-one,.orbit-two,.chip-top,.chip-bottom,.java-symbol,.hero-copy,.hero-visual,.quiz-option.correct,.quiz-option.wrong,.alpha-btn.active{animation:none!important}}
