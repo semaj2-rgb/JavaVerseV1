@@ -94,6 +94,42 @@ async function submitAuth(e, url, body) {
 }
 $("#signinForm").addEventListener("submit", e => submitAuth(e, "/api/signin", f => ({ identifier: f.get("identifier"), password: f.get("password") })));
 $("#signupForm").addEventListener("submit", e => submitAuth(e, "/api/signup", f => ({ username: f.get("username"), email: f.get("email"), password: f.get("password"), accessKey: f.get("accessKey") })));
+async function startOAuth(provider, intent = "signin") {
+  try {
+    const data = await api("/api/oauth/" + encodeURIComponent(provider) + "/start", { method: "POST", body: JSON.stringify({ intent, accessKey: $("#oauthAccessKey")?.value || "" }) });
+    if (!data.url) throw new Error("Could not start provider sign-in.");
+    location.assign(data.url);
+  } catch (err) {
+    if (intent === "link") showBox("#oauthLinkMessage", err.message);
+    else showBox("#authMessage", err.message);
+  }
+}
+$$("[data-oauth-provider]").forEach(button => button.addEventListener("click", () => startOAuth(button.dataset.oauthProvider)));
+$$("[data-oauth-link]").forEach(button => button.addEventListener("click", () => startOAuth(button.dataset.oauthLink, "link")));
+function handleOAuthReturn() {
+  const params = new URLSearchParams(location.search);
+  const error = params.get("oauthError");
+  const linked = params.get("oauthLinked");
+  if (error) {
+    const messages = {
+      provider: "That sign-in provider is not supported.", state: "The sign-in request expired or could not be verified. Please try again.",
+      cancelled: "Sign-in was cancelled.", linked_elsewhere: "That provider identity is already linked to another JavaVerse account.",
+      provider_already_linked: "This JavaVerse account already has a different identity linked for that provider.",
+      account_exists: "An account already uses this email. Sign in with that account first, then link the provider in My Profile.",
+      access_key_required: "A valid, unused access key is required to create a new account with social sign-in.",
+      email_required: "The provider did not return an email address. Enable email permission and try again.",
+      banned: "This JavaVerse account has been banned.", failed: "Provider sign-in failed. Check the OAuth setup and try again."
+    };
+    showBox("#authMessage", messages[error] || messages.failed);
+    history.replaceState(null, "", location.pathname);
+  } else if (linked) {
+    toast((linked === "google" ? "Google" : "Facebook") + " linked to this account.");
+    history.replaceState(null, "", location.pathname);
+  } else if (params.get("oauth") === "success") {
+    history.replaceState(null, "", location.pathname);
+  }
+}
+handleOAuthReturn();
 $("#signoutBtn").onclick = async () => { try { await api("/api/signout", { method: "POST", body: "{}" }); } catch {} showAuth(); authTab("signin"); };
 
 function showAuth(message) {
@@ -183,8 +219,21 @@ function renderSidebarUser() {
   }
 }
 
+async function loadOAuthProviders() {
+  try {
+    const data = await api("/api/profile/providers");
+    $$("[data-oauth-link]").forEach(button => {
+      const provider = button.dataset.oauthLink;
+      const linked = (data.providers || []).includes(provider);
+      button.textContent = linked ? (provider === "google" ? "Google linked" : "Facebook linked") : (provider === "google" ? "Link Google" : "Link Facebook");
+      button.disabled = linked;
+      button.setAttribute("aria-label", button.textContent);
+    });
+  } catch {}
+}
 function renderProfile() {
   const u = currentUser, st = accessStatus(u);
+  loadOAuthProviders();
   $("#profAvatar").textContent = u.username.slice(0, 2).toUpperCase();
   $("#profName").textContent = u.username;
   $("#profEmail").textContent = u.role === "admin" ? "Administrator account" : u.email;

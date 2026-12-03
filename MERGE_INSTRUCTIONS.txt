@@ -1,0 +1,3 @@
+JavaVerse OAuth update overlay
+
+Merge these files into your existing project. server.js goes in the root; public/index.html, public/app.js, and public/oauth.css go in your existing public folder. Keep your existing public/style.css and protected/ assets, which were not included in the uploaded files available for this update. Merge OAuth variables from .env.example into your local/deployment environment. Never copy or commit .env. See OAUTH_SETUP.md for provider setup and tests.

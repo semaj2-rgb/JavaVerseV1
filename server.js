@@ -63,6 +63,26 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS provider_accounts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL CHECK(provider IN ('google','facebook')),
+  provider_subject TEXT NOT NULL,
+  provider_email TEXT,
+  created_at INTEGER NOT NULL,
+  UNIQUE(provider, provider_subject),
+  UNIQUE(user_id, provider)
+);
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  provider TEXT NOT NULL CHECK(provider IN ('google','facebook')),
+  intent TEXT NOT NULL CHECK(intent IN ('signin','link')),
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  access_key_hash TEXT,
+  browser_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS admin_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   admin_id INTEGER NOT NULL,
@@ -78,6 +98,8 @@ if (!userCols.includes("banned")) db.exec("ALTER TABLE users ADD COLUMN banned I
 if (!userCols.includes("ban_reason")) db.exec("ALTER TABLE users ADD COLUMN ban_reason TEXT");
 if (!userCols.includes("banned_at")) db.exec("ALTER TABLE users ADD COLUMN banned_at INTEGER");
 if (!userCols.includes("last_login_at")) db.exec("ALTER TABLE users ADD COLUMN last_login_at INTEGER");
+const oauthStateCols = db.prepare("PRAGMA table_info(oauth_states)").all().map(c => c.name);
+if (!oauthStateCols.includes("browser_hash")) db.exec("ALTER TABLE oauth_states ADD COLUMN browser_hash TEXT");
 
 const now = () => Date.now();
 const sha256 = s => crypto.createHash("sha256").update(s).digest("hex");
@@ -160,6 +182,169 @@ const logAdmin = (adminId, userId, action, detail) =>
   db.prepare("INSERT INTO admin_log (admin_id,user_id,action,detail,created_at) VALUES (?,?,?,?,?)").run(adminId, userId ?? null, action, detail ?? null, now());
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
+/* -------------------------------- OAUTH --------------------------------
+ * Authorization-code flow. Provider secrets remain server-side. State is
+ * random, hashed at rest, one-use, and expires quickly. Email matches never
+ * auto-link accounts: users must first authenticate and explicitly link.
+ */
+const OAUTH_STATE_MS = 10 * 60 * 1000;
+const OAUTH_PROVIDERS = new Set(["google", "facebook"]);
+function oauthBaseUrl() {
+  const raw = String(process.env.PUBLIC_BASE_URL || "").trim().replace(/\/$/, "");
+  if (!raw) throw new Error("Set PUBLIC_BASE_URL to your website origin.");
+  const u = new URL(raw);
+  if (IS_PROD && u.protocol !== "https:") throw new Error("PUBLIC_BASE_URL must use HTTPS in production.");
+  if (!["http:", "https:"].includes(u.protocol)) throw new Error("Invalid PUBLIC_BASE_URL.");
+  return u.origin;
+}
+function oauthRedirectUri(provider) { return oauthBaseUrl() + "/auth/" + provider + "/callback"; }
+function oauthCredentials(provider) {
+  const clientId = process.env[provider.toUpperCase() + "_CLIENT_ID"];
+  const clientSecret = process.env[provider.toUpperCase() + "_CLIENT_SECRET"];
+  if (!clientId || !clientSecret) throw new Error(provider + " OAuth is not configured on this server.");
+  return { clientId, clientSecret, redirectUri: oauthRedirectUri(provider) };
+}
+function oauthErrorRedirect(code) {
+  let base = "/";
+  try { base = oauthBaseUrl() + "/"; } catch {}
+  return base + "?oauthError=" + encodeURIComponent(code);
+}
+function oauthSuccessRedirect(query) {
+  let base = "/";
+  try { base = oauthBaseUrl() + "/"; } catch {}
+  return base + "?" + query;
+}
+function normalizeAccessKey(value) { return String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+function validAccessKeyHash(keyHash) {
+  if (!keyHash) return null;
+  const key = db.prepare("SELECT * FROM access_keys WHERE key_hash=?").get(keyHash);
+  if (!key || key.redeemed_at || (key.expires_at && key.expires_at <= now())) return null;
+  return key;
+}
+function uniqueOAuthUsername(name, email) {
+  const baseRaw = String(name || (email || "student").split("@")[0]).toLowerCase().replace(/[^a-z0-9_.-]/g, "").replace(/^[._-]+|[._-]+$/g, "").slice(0, 18) || "student";
+  let candidate = baseRaw;
+  for (let i = 0; i < 20; i++) {
+    if (!db.prepare("SELECT id FROM users WHERE lower(username)=lower(?)").get(candidate)) return candidate;
+    candidate = (baseRaw.slice(0, 15) + "_" + crypto.randomBytes(2).toString("hex")).slice(0, 24);
+  }
+  throw new Error("Could not choose a unique username. Please try again.");
+}
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(10000) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("OAuth provider request failed.");
+  return data;
+}
+async function fetchProviderIdentity(provider, code) {
+  const { clientId, clientSecret, redirectUri } = oauthCredentials(provider);
+  if (provider === "google") {
+    const token = await fetchJson("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, grant_type: "authorization_code" }) });
+    if (!token.access_token) throw new Error("Google did not return an access token.");
+    const info = await fetchJson("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: "Bearer " + token.access_token } });
+    if (!info.sub || !info.email || info.email_verified !== true) throw new Error("Google must provide a verified email address.");
+    return { subject: String(info.sub), email: normalizeEmail(info.email), emailVerified: true, name: info.name || info.given_name || "" };
+  }
+  const version = String(process.env.FACEBOOK_API_VERSION || "v23.0");
+  const tokenUrl = new URL("https://graph.facebook.com/" + version + "/oauth/access_token");
+  tokenUrl.search = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri, code }).toString();
+  const token = await fetchJson(tokenUrl.toString());
+  if (!token.access_token) throw new Error("Facebook did not return an access token.");
+  const meUrl = new URL("https://graph.facebook.com/" + version + "/me");
+  meUrl.search = new URLSearchParams({ fields: "id,name,email", access_token: token.access_token }).toString();
+  const info = await fetchJson(meUrl.toString());
+  if (!info.id || !info.email) throw new Error("Facebook did not provide an email. Enable the email permission and try again.");
+  return { subject: String(info.id), email: normalizeEmail(info.email), emailVerified: false, name: info.name || "" };
+}
+function beginOAuth(req, res) {
+  const provider = String(req.params.provider || "").toLowerCase();
+  if (!OAUTH_PROVIDERS.has(provider)) return res.status(404).json({ error: "Unsupported sign-in provider." });
+  let cfg;
+  try { cfg = oauthCredentials(provider); } catch (e) { return res.status(503).json({ error: e.message }); }
+  const intent = req.body.intent === "link" ? "link" : "signin";
+  if (intent === "link" && !req.user) return res.status(401).json({ error: "Sign in before linking a provider." });
+  const rawKey = normalizeAccessKey(req.body.accessKey);
+  const accessKeyHash = rawKey ? sha256(rawKey) : null;
+  if (intent === "signin" && accessKeyHash && !validAccessKeyHash(accessKeyHash)) return res.status(400).json({ error: "That access key is invalid, expired, or already used." });
+  const state = makeToken();
+  const browserToken = makeToken();
+  db.prepare("DELETE FROM oauth_states WHERE expires_at<=?").run(now());
+  db.prepare("INSERT INTO oauth_states (state_hash,provider,intent,user_id,access_key_hash,browser_hash,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run(sha256(state), provider, intent, intent === "link" ? req.user.id : null, intent === "signin" ? accessKeyHash : null, sha256(browserToken), now() + OAUTH_STATE_MS, now());
+  res.cookie("javaverse_oauth_state", browserToken, { httpOnly: true, secure: IS_PROD, sameSite: "lax", maxAge: OAUTH_STATE_MS, path: "/" });
+  const params = new URLSearchParams({ client_id: cfg.clientId, redirect_uri: cfg.redirectUri, response_type: "code", state });
+  if (provider === "google") { params.set("scope", "openid email profile"); params.set("prompt", "select_account"); }
+  else { params.set("scope", "email,public_profile"); }
+  const authUrl = provider === "google" ? "https://accounts.google.com/o/oauth2/v2/auth?" + params : "https://www.facebook.com/" + String(process.env.FACEBOOK_API_VERSION || "v23.0") + "/dialog/oauth?" + params;
+  res.json({ url: authUrl });
+}
+app.post("/api/oauth/:provider/start", authLimiter, (req, res, next) => {
+  if (req.body && req.body.intent === "link") return requireAuth(req, res, () => beginOAuth(req, res));
+  return beginOAuth(req, res);
+});
+async function finishOAuth(req, res) {
+  const provider = String(req.params.provider || "").toLowerCase();
+  if (!OAUTH_PROVIDERS.has(provider)) return res.redirect(oauthErrorRedirect("provider"));
+  const state = String(req.query.state || "");
+  const row = state ? db.prepare("SELECT * FROM oauth_states WHERE state_hash=? AND provider=? AND expires_at>? AND expires_at IS NOT NULL").get(sha256(state), provider, now()) : null;
+  if (state) db.prepare("DELETE FROM oauth_states WHERE state_hash=?").run(sha256(state));
+  const browserToken = req.cookies["javaverse_oauth_state"] || "";
+  res.clearCookie("javaverse_oauth_state", { httpOnly: true, secure: IS_PROD, sameSite: "lax", path: "/" });
+  if (!row || !browserToken || typeof row.browser_hash !== "string" || !crypto.timingSafeEqual(Buffer.from(sha256(browserToken)), Buffer.from(row.browser_hash))) return res.redirect(oauthErrorRedirect("state"));
+  if (req.query.error || typeof req.query.code !== "string") return res.redirect(oauthErrorRedirect("cancelled"));
+  try {
+    const identity = await fetchProviderIdentity(provider, req.query.code);
+    if (row.intent === "link") {
+      const linkingUser = db.prepare("SELECT * FROM users WHERE id=?").get(row.user_id);
+      if (!linkingUser || (linkingUser.role !== "admin" && (linkingUser.banned || linkingUser.access_expires_at <= now()))) return res.redirect(oauthErrorRedirect("state"));
+      const owner = db.prepare("SELECT user_id FROM provider_accounts WHERE provider=? AND provider_subject=?").get(provider, identity.subject);
+      if (owner && owner.user_id !== row.user_id) return res.redirect(oauthErrorRedirect("linked_elsewhere"));
+      const existingForProvider = db.prepare("SELECT provider_subject FROM provider_accounts WHERE user_id=? AND provider=?").get(row.user_id, provider);
+      if (existingForProvider && existingForProvider.provider_subject !== identity.subject) return res.redirect(oauthErrorRedirect("provider_already_linked"));
+      db.prepare("INSERT OR IGNORE INTO provider_accounts (user_id,provider,provider_subject,provider_email,created_at) VALUES (?,?,?,?,?)")
+        .run(row.user_id, provider, identity.subject, identity.email, now());
+      return res.redirect(oauthSuccessRedirect("oauthLinked=" + provider));
+    }
+    const linked = db.prepare("SELECT u.* FROM provider_accounts p JOIN users u ON u.id=p.user_id WHERE p.provider=? AND p.provider_subject=?").get(provider, identity.subject);
+    if (linked) {
+      if (linked.role !== "admin" && linked.banned) return res.redirect(oauthErrorRedirect("banned"));
+      db.prepare("UPDATE users SET last_login_at=? WHERE id=?").run(now(), linked.id);
+      createSession(linked.id, res);
+      return res.redirect(oauthSuccessRedirect("oauth=success"));
+    }
+    // Never silently link by matching email: that would let a provider account
+    // claim an existing password account without proof of control of that account.
+    if (db.prepare("SELECT id FROM users WHERE email=?").get(identity.email)) return res.redirect(oauthErrorRedirect("account_exists"));
+    const key = validAccessKeyHash(row.access_key_hash);
+    if (!key) return res.redirect(oauthErrorRedirect("access_key_required"));
+    const username = uniqueOAuthUsername(identity.name, identity.email);
+    const createdAt = now(), expiresAt = createdAt + key.duration_days * DAY;
+    const randomPasswordHash = bcrypt.hashSync(makeToken() + makeToken(), 12);
+    const transaction = db.transaction(() => {
+      const result = db.prepare("INSERT INTO users (username,email,password_hash,role,access_expires_at,created_at,last_login_at) VALUES (?,?,?,?,?,?,?)")
+        .run(username, identity.email, randomPasswordHash, "user", expiresAt, createdAt, createdAt);
+      const userId = Number(result.lastInsertRowid);
+      const changed = db.prepare("UPDATE access_keys SET redeemed_by=?,redeemed_at=? WHERE id=? AND redeemed_at IS NULL AND (expires_at IS NULL OR expires_at>?)")
+        .run(userId, createdAt, key.id, createdAt);
+      if (changed.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
+      db.prepare("INSERT INTO provider_accounts (user_id,provider,provider_subject,provider_email,created_at) VALUES (?,?,?,?,?)")
+        .run(userId, provider, identity.subject, identity.email, createdAt);
+      return userId;
+    });
+    const userId = transaction();
+    createSession(userId, res);
+    return res.redirect(oauthSuccessRedirect("oauth=success"));
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return res.redirect(oauthErrorRedirect("account_exists"));
+    if (e.message === "KEY_ALREADY_REDEEMED") return res.redirect(oauthErrorRedirect("access_key_required"));
+    console.error("OAuth callback failed:", provider, e.message);
+    if (/email/i.test(e.message)) return res.redirect(oauthErrorRedirect("email_required"));
+    return res.redirect(oauthErrorRedirect("failed"));
+  }
+}
+app.get("/auth/google/callback", (req, res) => finishOAuth(req, res));
+app.get("/auth/facebook/callback", (req, res) => finishOAuth(req, res));
+
 app.get("/api/me", requireAuth, (req, res) => res.json({ user: safeUser(req.user) }));
 
 // Learning content is only served to signed-in users with active, non-banned access.
@@ -310,28 +495,23 @@ app.post("/api/signup", authLimiter, (req, res) => {
     return res.status(400).json({ error: "Enter a valid email address." });
   if (!validPassword(password)) return res.status(400).json({ error: "Password must be 10–128 characters." });
 
-  // Access keys remain supported for existing paid/admin-issued registration flows.
-  // Without a key, every new account receives exactly 24 hours from registration.
-  let key = null;
-  if (accessKey) {
-    key = db.prepare("SELECT * FROM access_keys WHERE key_hash=?").get(sha256(accessKey));
-    if (!key) return res.status(400).json({ error: "That access key is invalid or has already been used." });
-    if (key.redeemed_at) return res.status(400).json({ error: "That access key has already been used." });
-    if (key.expires_at && key.expires_at <= now()) return res.status(400).json({ error: "That access key has expired." });
-  }
+  // Every newly created account must redeem a valid, unused access key.
+  if (!accessKey) return res.status(400).json({ error: "An access key is required to create an account." });
+  const key = db.prepare("SELECT * FROM access_keys WHERE key_hash=?").get(sha256(accessKey));
+  if (!key) return res.status(400).json({ error: "That access key is invalid or has already been used." });
+  if (key.redeemed_at) return res.status(400).json({ error: "That access key has already been used." });
+  if (key.expires_at && key.expires_at <= now()) return res.status(400).json({ error: "That access key has expired." });
   if (db.prepare("SELECT id FROM users WHERE lower(username)=lower(?) OR email=?").get(username, email))
     return res.status(409).json({ error: "That username or email is already registered." });
 
   const createdAt = now();
-  const expiresAt = createdAt + (key ? key.duration_days * DAY : DAY);
+  const expiresAt = createdAt + key.duration_days * DAY;
   const insertUser = db.prepare("INSERT INTO users (username,email,password_hash,role,access_expires_at,created_at,last_login_at) VALUES (?,?,?,?,?,?,?)");
   const redeemKey = db.prepare("UPDATE access_keys SET redeemed_by=?, redeemed_at=? WHERE id=? AND redeemed_at IS NULL");
   const transaction = db.transaction(() => {
     const result = insertUser.run(username, email, bcrypt.hashSync(password, 12), "user", expiresAt, createdAt, createdAt);
-    if (key) {
-      const changed = redeemKey.run(Number(result.lastInsertRowid), createdAt, key.id);
-      if (changed.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
-    }
+    const changed = redeemKey.run(Number(result.lastInsertRowid), createdAt, key.id);
+    if (changed.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
     return Number(result.lastInsertRowid);
   });
   try {
@@ -359,6 +539,13 @@ app.post("/api/signin", authLimiter, (req, res) => {
   res.json({ user: safeUser(db.prepare("SELECT * FROM users WHERE id=?").get(user.id)) });
 });
 app.post("/api/signout", (req, res) => { clearSession(req, res); res.json({ ok: true }); });
+
+// Only expose linked provider names, never provider tokens or raw identity data.
+app.get("/api/profile/providers", requireAuth, (req, res) => {
+  const providers = db.prepare("SELECT provider FROM provider_accounts WHERE user_id=? ORDER BY provider").all(req.user.id).map(row => row.provider);
+  res.set("Cache-Control", "no-store");
+  res.json({ providers });
+});
 
 // Profile: change own password (other sessions are signed out).
 app.post("/api/profile/password", requireAuth, authLimiter, (req, res) => {
