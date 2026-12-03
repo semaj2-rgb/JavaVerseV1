@@ -11,7 +11,7 @@ const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const { spawn, spawnSync } = require("child_process");
 
-const app = express();
+const app = express(); app.set("trust proxy", 1);
 const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === "production";
 const SESSION_COOKIE = "javaverse_session";
