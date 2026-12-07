@@ -145,3 +145,18 @@ LIMITATIONS
 - The built-in IDE supports single-package Java projects only (no "package" statements)
   and has the limits listed above under BUILT-IN JAVA IDE.
 - This is a starter, not a formal security audit.
+
+
+AUTHENTICATION ADDITIONS
+------------------------
+Google OAuth callback: https://YOUR-DOMAIN/auth/google/callback
+Facebook OAuth callback: https://YOUR-DOMAIN/auth/facebook/callback
+Set PUBLIC_BASE_URL to the exact public HTTPS origin (no trailing slash), plus GOOGLE_CLIENT_ID,
+GOOGLE_CLIENT_SECRET, FACEBOOK_CLIENT_ID, FACEBOOK_CLIENT_SECRET, and optionally FACEBOOK_API_VERSION.
+New social accounts must provide an unused access key; existing accounts can sign in with a provider
+only when the provider returns the same email address. Google email must be marked verified.
+
+Password reset email uses the Resend email API. Set RESEND_API_KEY and SMTP_FROM (a verified sender).
+The reset token is stored hashed, expires in 30 minutes, and is single-use. Password reset invalidates
+all active sessions for that account. Never put provider secrets or the Resend API key in frontend files.
+Configure all secrets in Render Environment, not in source control. Keep a persistent disk mounted for DB_PATH.

@@ -73,7 +73,30 @@ CREATE TABLE IF NOT EXISTS admin_log (
   created_at INTEGER NOT NULL
 );
 `);
-// Lightweight migration: columns added in the combined version (safe on databases from JavaVerse Online).
+db.exec(`
+CREATE TABLE IF NOT EXISTS oauth_links (
+  provider TEXT NOT NULL,
+  provider_user_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(provider, provider_user_id),
+  UNIQUE(provider, user_id)
+);
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  access_key_hash TEXT,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+`);
+/* Lightweight migration: columns added in the combined version (safe on databases from JavaVerse Online).
 const userCols = db.prepare("PRAGMA table_info(users)").all().map(c => c.name);
 if (!userCols.includes("banned")) db.exec("ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0");
 if (!userCols.includes("ban_reason")) db.exec("ALTER TABLE users ADD COLUMN ban_reason TEXT");
@@ -116,7 +139,8 @@ if (IS_PROD) {
   app.use((req, res, next) => { if (!req.secure) return res.redirect(301, "https://" + req.headers.host + req.originalUrl); next(); });
 }
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: "500kb" })); // raised from 20kb so the built-in IDE can submit multi-file Java projects (JSON-escaping overhead means the raw body needs headroom above the 300KB project limit below)
+app.use(express.json({ limit: "500kb" }));
+app.use(express.urlencoded({ extended: false, limit: "2kb" })); // raised from 20kb so the built-in IDE can submit multi-file Java projects (JSON-escaping overhead means the raw body needs headroom above the 300KB project limit below)
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -302,6 +326,153 @@ app.post("/api/ide/run", requireAuth, runLimiter, async (req, res) => {
     ok: run.code === 0 && !run.timedOut, stage: "run", javaAvailable: true, exitCode: run.code, timedOut: run.timedOut,
     output: run.timedOut ? trimOutput(run.stdout) + `\n… program timed out after ${IDE_RUN_TIMEOUT_MS / 1000}s (an infinite loop?) and was stopped.` : trimOutput(run.stdout + (run.stderr ? "\n" + run.stderr : ""))
   });
+});
+
+
+// OAuth uses Authorization Code flow and a one-time state value stored server-side.
+function oauthConfig(provider) {
+  const base = String(process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+  if (provider === "google") return {
+    clientId: process.env.GOOGLE_CLIENT_ID, clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+    redirectUri: base + "/auth/google/callback",
+    authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+    token: "https://oauth2.googleapis.com/token",
+    profile: "https://openidconnect.googleapis.com/v1/userinfo",
+    scope: "openid email profile"
+  };
+  return {
+    clientId: process.env.FACEBOOK_CLIENT_ID, clientSecret: process.env.FACEBOOK_CLIENT_SECRET,
+    redirectUri: base + "/auth/facebook/callback",
+    authorize: "https://www.facebook.com/" + (process.env.FACEBOOK_API_VERSION || "v23.0") + "/dialog/oauth",
+    token: "https://graph.facebook.com/" + (process.env.FACEBOOK_API_VERSION || "v23.0") + "/oauth/access_token",
+    profile: "https://graph.facebook.com/" + (process.env.FACEBOOK_API_VERSION || "v23.0") + "/me?fields=id,name,email",
+    scope: "email,public_profile"
+  };
+}
+function oauthFailure(res, message) {
+  return res.redirect("/?authError=" + encodeURIComponent(message));
+}
+for (const provider of ["google", "facebook"]) {
+  app.post("/auth/" + provider, authLimiter, (req, res) => {
+    const c = oauthConfig(provider);
+    if (!c.clientId || !c.clientSecret || !process.env.PUBLIC_BASE_URL) return oauthFailure(res, provider + " sign-in is not configured yet.");
+    const accessKey = String(req.query.accessKey || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const state = makeToken();
+    db.prepare("INSERT INTO oauth_states(state_hash,provider,access_key_hash,expires_at,created_at) VALUES (?,?,?,?,?)")
+      .run(sha256(state), provider, accessKey ? sha256(accessKey) : null, now() + 10 * 60 * 1000, now());
+    res.cookie("javaverse_oauth_state", state, { httpOnly: true, secure: IS_PROD, sameSite: "lax", maxAge: 10 * 60 * 1000, path: "/" });
+    const params = new URLSearchParams({ client_id: c.clientId, redirect_uri: c.redirectUri, response_type: "code", scope: c.scope, state });
+    if (provider === "google") params.set("prompt", "select_account");
+    res.redirect(c.authorize + "?" + params.toString());
+  });
+  app.get("/auth/" + provider + "/callback", authLimiter, async (req, res) => {
+    const state = String(req.query.state || "");
+    const cookieState = String(req.cookies.javaverse_oauth_state || "");
+    res.clearCookie("javaverse_oauth_state", { httpOnly: true, secure: IS_PROD, sameSite: "lax", path: "/" });
+    if (!state || !cookieState || state.length !== cookieState.length || !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(cookieState))) return oauthFailure(res, "Sign-in could not be verified. Please try again.");
+    const saved = db.prepare("SELECT * FROM oauth_states WHERE state_hash=? AND provider=? AND expires_at>?").get(sha256(state), provider, now());
+    db.prepare("DELETE FROM oauth_states WHERE state_hash=?").run(sha256(state));
+    if (!saved || typeof req.query.code !== "string") return oauthFailure(res, "Sign-in expired or was cancelled. Please try again.");
+    try {
+      const c = oauthConfig(provider);
+      const tokenResponse = await fetch(c.token, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: new URLSearchParams({ code: req.query.code, client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: c.redirectUri, grant_type: "authorization_code" }) });
+      const tokenData = await tokenResponse.json();
+      if (!tokenResponse.ok || !tokenData.access_token) throw new Error("OAuth token exchange failed");
+      const profileResponse = await fetch(provider === "google" ? c.profile : c.profile, { headers: { Authorization: "Bearer " + tokenData.access_token, Accept: "application/json" } });
+      const profile = await profileResponse.json();
+      if (!profileResponse.ok || !profile.id || !profile.email || (provider === "google" && profile.email_verified !== true)) throw new Error("Provider did not return a verified email");
+      const email = normalizeEmail(profile.email);
+      let user = db.prepare("SELECT u.* FROM oauth_links l JOIN users u ON u.id=l.user_id WHERE l.provider=? AND l.provider_user_id=?").get(provider, String(profile.sub || profile.id));
+      if (!user) {
+        user = db.prepare("SELECT * FROM users WHERE email=?").get(email);
+        if (user) {
+          // Link only when the provider has verified ownership of the same email.
+          db.prepare("INSERT OR IGNORE INTO oauth_links(provider,provider_user_id,user_id,created_at) VALUES (?,?,?,?)").run(provider, String(profile.sub || profile.id), user.id, now());
+        } else {
+          if (!saved.access_key_hash) return oauthFailure(res, "To create a new account, start social sign-in with an access key. Existing accounts can sign in directly.");
+          const key = db.prepare("SELECT * FROM access_keys WHERE key_hash=? AND redeemed_at IS NULL").get(saved.access_key_hash);
+          if (!key || (key.expires_at && key.expires_at <= now())) return oauthFailure(res, "That access key is invalid, expired, or already used.");
+          const displayName = String(profile.name || profile.given_name || "java learner").toLowerCase().replace(/[^a-z0-9_.-]+/g, "_").replace(/^[_\-.]+|[_\-.]+$/g, "").slice(0, 16) || "java_learner";
+          let username = displayName, suffix = 1;
+          while (db.prepare("SELECT id FROM users WHERE lower(username)=lower(?)").get(username)) username = (displayName.slice(0, 18) + suffix++);
+          const created = now();
+          const create = db.transaction(() => {
+            const result = db.prepare("INSERT INTO users(username,email,password_hash,role,access_expires_at,created_at,last_login_at) VALUES(?,?,?,'user',?,?,?)")
+              .run(username, email, bcrypt.hashSync(makeToken(), 12), created + key.duration_days * DAY, created, created);
+            const uid = Number(result.lastInsertRowid);
+            const updated = db.prepare("UPDATE access_keys SET redeemed_by=?,redeemed_at=? WHERE id=? AND redeemed_at IS NULL").run(uid, created, key.id);
+            if (updated.changes !== 1) throw new Error("KEY_ALREADY_REDEEMED");
+            db.prepare("INSERT INTO oauth_links(provider,provider_user_id,user_id,created_at) VALUES (?,?,?,?)").run(provider, String(profile.sub || profile.id), uid, created);
+            return uid;
+          });
+          const uid = create();
+          user = db.prepare("SELECT * FROM users WHERE id=?").get(uid);
+        }
+      }
+      if (user.role !== "admin" && user.banned) return oauthFailure(res, "This account has been banned.");
+      if (user.role !== "admin" && user.access_expires_at <= now()) return oauthFailure(res, "Your JavaVerse access has expired.");
+      db.prepare("UPDATE users SET last_login_at=? WHERE id=?").run(now(), user.id);
+      createSession(user.id, res);
+      return res.redirect("/");
+    } catch (err) {
+      console.error("OAuth callback failed:", provider, err.message);
+      return oauthFailure(res, "Social sign-in failed. Check provider configuration and try again.");
+    }
+  });
+}
+
+const resetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: "draft-7", legacyHeaders: false, message: { error: "Too many reset attempts. Please wait and try again." } });
+async function sendResetEmail({ to, link }) {
+  // Resend delivers reset links to any inbox, including Gmail; API key stays server-side.
+  if (!process.env.RESEND_API_KEY || !process.env.SMTP_FROM) return false;
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + process.env.RESEND_API_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: process.env.SMTP_FROM, to: [to], subject: "Reset your JavaVerse password",
+      text: "A password reset was requested for your JavaVerse account. This link expires in 30 minutes and can only be used once:\n\n" + link + "\n\nIf you did not request this, ignore this email.",
+      html: `<p>A password reset was requested for your JavaVerse account.</p><p><a href="${link}">Reset your password</a></p><p>This link expires in 30 minutes and can only be used once. If you did not request this, ignore this email.</p>`
+    })
+  });
+  return response.ok;
+}
+app.post("/api/password/forgot", resetLimiter, async (req, res) => {
+  const generic = { message: "If an account exists for that email, a password reset link will be sent." };
+  const email = normalizeEmail(req.body.email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return res.json(generic);
+  const user = db.prepare("SELECT * FROM users WHERE email=?").get(email);
+  if (!user || user.role === "admin") return res.json(generic);
+  if (!process.env.RESEND_API_KEY || !process.env.SMTP_FROM) {
+    console.error("Password reset requested but SMTP is not configured.");
+    return res.status(503).json({ error: "Password reset email is not configured yet. Please contact the administrator." });
+  }
+  const token = makeToken(), expires = now() + 30 * 60 * 1000;
+  db.prepare("DELETE FROM password_reset_tokens WHERE user_id=? OR expires_at<=?").run(user.id, now());
+  db.prepare("INSERT INTO password_reset_tokens(token_hash,user_id,expires_at,created_at) VALUES (?,?,?,?)").run(sha256(token), user.id, expires, now());
+  const link = String(process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, "") + "/?resetToken=" + encodeURIComponent(token);
+  try {
+    const delivered = await sendResetEmail({ to: user.email, link });
+    if (!delivered) throw new Error("Email provider rejected the message");
+  } catch (err) {
+    db.prepare("DELETE FROM password_reset_tokens WHERE token_hash=?").run(sha256(token));
+    console.error("Reset email delivery failed:", err.message);
+    return res.status(503).json({ error: "Could not send the reset email right now. Please try again later." });
+  }
+  res.json(generic);
+});
+app.post("/api/password/reset", resetLimiter, (req, res) => {
+  const token = String(req.body.token || ""), password = req.body.password;
+  if (!/^[a-f0-9]{64}$/.test(token) || !validPassword(password)) return res.status(400).json({ error: "The reset link or password is invalid." });
+  const row = db.prepare("SELECT * FROM password_reset_tokens WHERE token_hash=? AND expires_at>?").get(sha256(token), now());
+  if (!row) return res.status(400).json({ error: "This reset link has expired or already been used. Request a new one." });
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(bcrypt.hashSync(password, 12), row.user_id);
+    db.prepare("DELETE FROM password_reset_tokens WHERE user_id=?").run(row.user_id);
+    db.prepare("DELETE FROM sessions WHERE user_id=?").run(row.user_id);
+    db.prepare("DELETE FROM oauth_states WHERE expires_at<=?").run(now());
+  });
+  tx();
+  res.json({ message: "Password reset successfully. Please sign in with your new password." });
 });
 
 app.post("/api/signup", authLimiter, (req, res) => {
