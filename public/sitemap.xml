@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  JavaVerse is a single-page app gated behind sign-in: lessons, quiz, concepts,
+  and projects all require an account with active access, so there is nothing
+  else for an anonymous crawler to index. This lists the one public URL.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://javaversev1.onrender.com/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>1.0</priority>
+  </url>
+</urlset>

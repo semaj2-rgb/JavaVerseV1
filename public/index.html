@@ -3,14 +3,34 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="Learn Java with tutorials, examples, quizzes, and a searchable concept library.">
+<meta name="description" content="Learn Java with tutorials, a real built-in Java IDE, examples, quizzes, and a searchable concept library.">
+<meta name="theme-color" content="#0c0e12">
+<link rel="canonical" href="https://javaversev1.onrender.com/">
 <title>JavaVerse — Learn Java. Build Anything.</title>
+
+<!-- Open Graph / social preview -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="JavaVerse">
+<meta property="og:url" content="https://javaversev1.onrender.com/">
+<meta property="og:title" content="JavaVerse — Learn Java. Build Anything.">
+<meta property="og:description" content="Learn Java with tutorials, a real built-in Java IDE, examples, quizzes, and a searchable concept library.">
+<meta property="og:image" content="https://javaversev1.onrender.com/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+
+<!-- Twitter / X card -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="JavaVerse — Learn Java. Build Anything.">
+<meta name="twitter:description" content="Learn Java with tutorials, a real built-in Java IDE, examples, quizzes, and a searchable concept library.">
+<meta name="twitter:image" content="https://javaversev1.onrender.com/social-preview.png">
+
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
+<link rel="apple-touch-icon" href="favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="oauth.css">
-<link rel="icon" id="favicon" href="data:,">
 </head>
 <body>
 
@@ -36,24 +56,17 @@
         <label>Username or email<input name="identifier" autocomplete="username" required placeholder="you@example.com"></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your password"></label>
         <button class="btn btn-primary full" type="submit">Sign in →</button>
-        <small class="form-note">You can still sign in after your trial expires; premium features will be locked.</small>
+        <small class="form-note">Access must be active to sign in.</small>
       </form>
       <form id="signupForm" class="hidden">
-        <h2>Create your account</h2><p class="muted">Start learning with a free 24-hour trial.</p>
+        <h2>Create your account</h2><p class="muted">An unused access key is required to register.</p>
         <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="24" placeholder="java_learner"></label>
         <label>Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
         <label>Password <small>(10 characters minimum)</small><input name="password" type="password" autocomplete="new-password" required minlength="10" maxlength="128" placeholder="Create a strong password"></label>
-        <label>Access key <small>(required)</small><input name="accessKey" autocomplete="off" required placeholder="Enter your unused access key"></label>
+        <label>Access key<input name="accessKey" required autocomplete="off" placeholder="Paste the key provided by admin"></label>
         <button class="btn btn-primary full" type="submit">Create account →</button>
-        <small class="form-note">A valid, unused access key is required for every new account. Existing accounts can still sign in after their access expires.</small>
+        <small class="form-note">Each key can be used once. Your access period starts when you register.</small>
       </form>
-      <div class="oauth-divider"><span>OR CONTINUE WITH</span></div>
-      <label>Access key for a new account <small>(only needed if this provider is not linked yet)</small><input id="oauthAccessKey" autocomplete="off" placeholder="Enter access key"></label>
-      <div class="oauth-buttons">
-        <button class="btn btn-secondary full" type="button" data-oauth-provider="google"><span aria-hidden="true">G</span> Continue with Google</button>
-        <button class="btn btn-secondary full" type="button" data-oauth-provider="facebook"><span aria-hidden="true">f</span> Continue with Facebook</button>
-      </div>
-      <small class="form-note">If your provider email already belongs to a JavaVerse account, sign in normally first, then link it from My Profile.</small>
     </div>
   </section>
 </div>
@@ -208,16 +221,6 @@
         <div class="project-grid" id="projectGrid"></div>
       </section>
 
-      <!-- EXPIRED TRIAL: account access remains available, premium learning is locked -->
-      <section class="page" id="page-trial-expired">
-        <div class="page-intro"><div class="eyebrow">FREE TRIAL ENDED</div><h1>Your trial has expired<span>.</span></h1><p>Your account is still active, but premium learning content, quizzes, practice challenges, and the code playground are locked.</p></div>
-        <div class="panel access-panel">
-          <h2>Keep your Java journey going</h2>
-          <p class="muted">Contact the administrator to restore access. You can still open your profile, update your password, and sign out.</p>
-          <div class="hero-actions"><a class="btn btn-primary" href="#profile">View my account</a><button class="btn btn-secondary" id="expiredSignout" type="button">Sign out</button></div>
-        </div>
-      </section>
-
       <!-- PROFILE -->
       <section class="page" id="page-profile">
         <div class="page-intro"><div class="eyebrow">YOUR ACCOUNT</div><h1>My profile<span>.</span></h1><p>Your account details and access period.</p></div>
@@ -240,11 +243,6 @@
             <div class="progress-track"><span id="profBar" style="width:0%"></span></div>
             <p class="muted small" id="profNote">Need more time? Ask the administrator for a new key or an extension.</p>
           </div>
-        </div>
-        <div class="panel pw-panel" id="oauthLinkPanel">
-          <h3>Connected sign-in methods</h3><p class="muted">Link a provider only while signed in to this JavaVerse account. Email matches are never linked automatically.</p>
-          <div class="oauth-buttons"><button class="btn btn-secondary" type="button" data-oauth-link="google">Link Google</button><button class="btn btn-secondary" type="button" data-oauth-link="facebook">Link Facebook</button></div>
-          <div id="oauthLinkMessage" class="message hidden" role="status"></div>
         </div>
         <form id="passwordForm" class="panel pw-panel">
           <h3>Change password</h3><p class="muted">You will stay signed in on this device. Other devices are signed out.</p>
@@ -300,6 +298,11 @@
       <a href="https://dev.java/learn/" target="_blank" rel="noreferrer">Official Java learning resources ↗</a>
     </footer>
   </main>
+
+  <div class="cookie-notice hidden" id="cookieNotice" role="status">
+    <p>JavaVerse uses one strictly-necessary cookie to keep you signed in. It isn't used for tracking or ads.</p>
+    <button class="btn btn-primary" id="cookieNoticeOk" type="button">Got it</button>
+  </div>
 
   <button class="back-to-top" id="backToTop" aria-label="Back to top" title="Back to top">
     <svg viewBox="0 0 44 44" aria-hidden="true">

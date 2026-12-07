@@ -109,6 +109,36 @@ Option B — Plain Node host (example: Render "Web Service", no Docker):
 6. Use HTTPS (cookies are marked secure in production). Test: sign up, ban, unban,
    extend, deduct, a second attempt to use the same key, and a Run in the playground.
 
+PRE-LAUNCH CHECKLIST (status as of this update)
+- Privacy policy / Terms pages: NOT added — you'll need to write and link these yourself
+  (what data you collect, how long accounts/keys are kept, who to contact).
+- API keys off the front end: done — admin credentials and the session secret only ever
+  live server-side in .env.
+- Force HTTPS: done — Render serves HTTPS automatically, and in production the server
+  also redirects any plain-HTTP request to HTTPS as a backup.
+- Cookie banner: done — a small one-time notice about the single sign-in cookie.
+- Meta title, description: done, in public/index.html's <head>.
+- Social preview image (Open Graph/Twitter image): done — public/social-preview.png,
+  wired up with og:/twitter: meta tags.
+- Favicon: done — public/favicon.png (+32/64px sizes), a static <link rel="icon">.
+- Sitemap, robots.txt: done, but deliberately minimal — everything except the sign-in
+  screen requires an account with active access, so there's nothing else public for a
+  crawler to index.
+- Alt text on images / compress images: mostly not applicable — the UI uses emoji/SVG
+  icons rather than photos, so there's little to add alt text to.
+- Load speed: no framework, no build step, small file sizes — should be fast by default.
+- Color contrast, test on mobile, broken links: NOT automatically verified — these need
+  a manual pass (or a tool like Lighthouse) since they depend on how the rendered page
+  actually looks, which isn't something this update checked.
+- Custom 404 page: partially done — unmatched /api/... requests now get a real JSON 404
+  instead of silently returning the app shell. The site itself is a single-page app with
+  hash-based routes, so there's no separate "page not found" URL to design for.
+- Form validation: already present (signup/signin validate on both the client and server).
+- Spam protection: already present (rate limiting on auth and the IDE's Run endpoint).
+- Analytics: NOT added — this needs your own analytics account/tracking ID, so it's
+  left for you to wire in (e.g. a single script tag in index.html's <head>).
+- One clear call to action: already present (Sign in / Create account on the auth screen).
+
 LIMITATIONS
 - No email verification, password-reset emails, payments, or multi-factor authentication.
 - The admin password is changed in .env (restart the server to apply).

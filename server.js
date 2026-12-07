@@ -109,6 +109,12 @@ if (existingAdmin) {
 }
 
 app.disable("x-powered-by");
+if (IS_PROD) {
+  // Render terminates TLS at its proxy and forwards plain HTTP, so req.secure only reflects
+  // reality because of app.set("trust proxy", 1) above. Belt-and-braces redirect in case the
+  // app is ever reached over plain HTTP (e.g. a misconfigured custom domain).
+  app.use((req, res, next) => { if (!req.secure) return res.redirect(301, "https://" + req.headers.host + req.originalUrl); next(); });
+}
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "500kb" })); // raised from 20kb so the built-in IDE can submit multi-file Java projects (JSON-escaping overhead means the raw body needs headroom above the 300KB project limit below)
 app.use(cookieParser());
@@ -475,5 +481,6 @@ app.get("/api/admin/log", requireAuth, requireAdmin, (req, res) => {
 });
 
 app.use("/api", (req, res) => res.status(404).json({ error: "Not found." }));
-app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+app.use("/api", (req, res) => res.status(404).json({ error: "Not found." })); // unmatched API routes get a real 404 instead of the SPA's index.html
+app.get("*", (req, res) => res.sendFile(path.join(__dirname, "public", "index.html"))); // client-side (hash) routing handles everything else, including an unknown page
 app.listen(PORT, () => console.log(`JavaVerse running at http://localhost:${PORT}`));

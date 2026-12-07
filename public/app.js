@@ -15,9 +15,20 @@ let ideProject = null, fileModalMode = "file";
 const LOGO_SVG = '<svg viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="JavaVerse logo"><defs><linearGradient id="jvLogoGrad" x1="0" y1="0" x2="48" y2="48"><stop offset="0" stop-color="#f28c28"/><stop offset="1" stop-color="#ffad55"/></linearGradient></defs><rect width="48" height="48" rx="13" fill="url(#jvLogoGrad)"/><path d="M18 25 C13.5 20.5 13.5 15.5 18 11" fill="none" stroke="#1d150d" stroke-width="2.6" stroke-linecap="round"/><path d="M30 25 C34.5 20.5 34.5 15.5 30 11" fill="none" stroke="#1d150d" stroke-width="2.6" stroke-linecap="round"/><rect x="13" y="25" width="20" height="13" rx="4" fill="#1d150d"/><path d="M33 28 h3 a4 4 0 0 1 0 8 h-3" fill="none" stroke="#1d150d" stroke-width="2.6"/><rect x="16" y="29" width="14" height="6" rx="2" fill="url(#jvLogoGrad)" opacity=".9"/></svg>';
 function injectLogo() {
   $$(".brand-mark").forEach(el => { el.innerHTML = LOGO_SVG; });
-  const fav = $("#favicon"); if (fav) fav.href = "data:image/svg+xml," + encodeURIComponent(LOGO_SVG);
+  // Favicon is now a static PNG (public/favicon-32.png etc., set in index.html's <head>) so it
+  // shows up for crawlers and before JS runs — no need to set it dynamically here anymore.
 }
 injectLogo();
+
+/* ----------------------------- cookie notice ----------------------------- */
+(function initCookieNotice() {
+  const el = $("#cookieNotice"), ok = $("#cookieNoticeOk");
+  if (!el || !ok) return;
+  let seen = false;
+  try { seen = localStorage.getItem("javaverse-cookie-ack") === "1"; } catch {}
+  if (!seen) el.classList.remove("hidden");
+  ok.addEventListener("click", () => { el.classList.add("hidden"); try { localStorage.setItem("javaverse-cookie-ack", "1"); } catch {} });
+})();
 
 /* ----------------------------- back to top (scroll-progress ring) ----------------------------- */
 (function initBackToTop() {
@@ -94,42 +105,6 @@ async function submitAuth(e, url, body) {
 }
 $("#signinForm").addEventListener("submit", e => submitAuth(e, "/api/signin", f => ({ identifier: f.get("identifier"), password: f.get("password") })));
 $("#signupForm").addEventListener("submit", e => submitAuth(e, "/api/signup", f => ({ username: f.get("username"), email: f.get("email"), password: f.get("password"), accessKey: f.get("accessKey") })));
-async function startOAuth(provider, intent = "signin") {
-  try {
-    const data = await api("/api/oauth/" + encodeURIComponent(provider) + "/start", { method: "POST", body: JSON.stringify({ intent, accessKey: $("#oauthAccessKey")?.value || "" }) });
-    if (!data.url) throw new Error("Could not start provider sign-in.");
-    location.assign(data.url);
-  } catch (err) {
-    if (intent === "link") showBox("#oauthLinkMessage", err.message);
-    else showBox("#authMessage", err.message);
-  }
-}
-$$("[data-oauth-provider]").forEach(button => button.addEventListener("click", () => startOAuth(button.dataset.oauthProvider)));
-$$("[data-oauth-link]").forEach(button => button.addEventListener("click", () => startOAuth(button.dataset.oauthLink, "link")));
-function handleOAuthReturn() {
-  const params = new URLSearchParams(location.search);
-  const error = params.get("oauthError");
-  const linked = params.get("oauthLinked");
-  if (error) {
-    const messages = {
-      provider: "That sign-in provider is not supported.", state: "The sign-in request expired or could not be verified. Please try again.",
-      cancelled: "Sign-in was cancelled.", linked_elsewhere: "That provider identity is already linked to another JavaVerse account.",
-      provider_already_linked: "This JavaVerse account already has a different identity linked for that provider.",
-      account_exists: "An account already uses this email. Sign in with that account first, then link the provider in My Profile.",
-      access_key_required: "A valid, unused access key is required to create a new account with social sign-in.",
-      email_required: "The provider did not return an email address. Enable email permission and try again.",
-      banned: "This JavaVerse account has been banned.", failed: "Provider sign-in failed. Check the OAuth setup and try again."
-    };
-    showBox("#authMessage", messages[error] || messages.failed);
-    history.replaceState(null, "", location.pathname);
-  } else if (linked) {
-    toast((linked === "google" ? "Google" : "Facebook") + " linked to this account.");
-    history.replaceState(null, "", location.pathname);
-  } else if (params.get("oauth") === "success") {
-    history.replaceState(null, "", location.pathname);
-  }
-}
-handleOAuthReturn();
 $("#signoutBtn").onclick = async () => { try { await api("/api/signout", { method: "POST", body: "{}" }); } catch {} showAuth(); authTab("signin"); };
 
 function showAuth(message) {
@@ -158,49 +133,21 @@ async function loadContent() {
 }
 
 async function enterApp(user) {
-  const expired = user.role !== "admin" && user.accessExpiresAt <= Date.now();
-  if (!expired) {
-    try { await loadContent(); }
-    catch (err) { showAuth(err.message); return; }
-  }
+  try { await loadContent(); }
+  catch (err) { showAuth(err.message); return; }
   currentUser = user;
   state = loadState();
   $("#authView").classList.add("hidden");
   $("#appShell").classList.remove("hidden");
   $("#adminNav").classList.toggle("hidden", user.role !== "admin");
-  if (!expired && !learnInitialized) { initLearning(); learnInitialized = true; }
-  renderSidebarUser(); renderProfile();
-  if (expired) {
-    // Do not load or render premium content for expired accounts.
-    $$(".side-nav .nav-link[data-page]").forEach(a => {
-      if (a.dataset.page !== "profile") a.classList.add("hidden");
-    });
-    $("#page-trial-expired").classList.add("trial-expired-page");
-    location.hash = "#trial-expired";
-  } else {
-    $$(".side-nav .nav-link[data-page]").forEach(a => a.classList.remove("hidden"));
-    updateDashboard(); renderFeatured(); renderConcepts();
-    quizLevelId = null; quizAnswers = []; currentQuiz = 0;
-    $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden");
-    renderQuizLevels();
-  }
+  if (!learnInitialized) { initLearning(); learnInitialized = true; }
+  renderSidebarUser(); renderProfile(); updateDashboard();
+  renderFeatured(); renderConcepts();
+  quizLevelId = null; quizAnswers = []; currentQuiz = 0;
+  $("#quizCard").classList.add("hidden"); $("#quizLevels").classList.remove("hidden");
+  renderQuizLevels();
   route();
 }
-
-function lockExpiredTrial() {
-  if (!currentUser || currentUser.role === "admin" || currentUser.accessExpiresAt > Date.now()) return;
-  currentUser.accessActive = false;
-  $$(".side-nav .nav-link[data-page]").forEach(a => {
-    if (a.dataset.page !== "profile") a.classList.add("hidden");
-  });
-  if (location.hash !== "#trial-expired" && location.hash !== "#profile") location.hash = "#trial-expired";
-  route();
-  renderSidebarUser();
-  renderProfile();
-}
-
-// Re-check the database-provided expiry timestamp while a user keeps the app open.
-setInterval(lockExpiredTrial, 30 * 1000);
 
 function renderSidebarUser() {
   const u = currentUser, st = accessStatus(u);
@@ -219,28 +166,15 @@ function renderSidebarUser() {
   }
 }
 
-async function loadOAuthProviders() {
-  try {
-    const data = await api("/api/profile/providers");
-    $$("[data-oauth-link]").forEach(button => {
-      const provider = button.dataset.oauthLink;
-      const linked = (data.providers || []).includes(provider);
-      button.textContent = linked ? (provider === "google" ? "Google linked" : "Facebook linked") : (provider === "google" ? "Link Google" : "Link Facebook");
-      button.disabled = linked;
-      button.setAttribute("aria-label", button.textContent);
-    });
-  } catch {}
-}
 function renderProfile() {
   const u = currentUser, st = accessStatus(u);
-  loadOAuthProviders();
   $("#profAvatar").textContent = u.username.slice(0, 2).toUpperCase();
   $("#profName").textContent = u.username;
   $("#profEmail").textContent = u.role === "admin" ? "Administrator account" : u.email;
   $("#profUsername").textContent = u.username;
   $("#profEmail2").textContent = u.role === "admin" ? "—" : u.email;
   $("#profRole").textContent = u.role === "admin" ? "Administrator" : "Student";
-  $("#profPlan").textContent = u.role === "admin" ? "Unlimited" : (u.isTrial ? "24-hour free trial" : planLabel(u.plan));
+  $("#profPlan").textContent = u.role === "admin" ? "Unlimited" : planLabel(u.plan);
   $("#profCreated").textContent = fmtDay(u.createdAt);
   $("#profLast").textContent = fmtDate(u.lastLoginAt);
   const badge = $("#profStatus");
@@ -255,7 +189,6 @@ function renderProfile() {
     $("#profLeft").textContent = timeLeft(u.accessExpiresAt);
     const total = (u.plan || 30) * DAY, pct = Math.max(0, Math.min(100, (u.accessExpiresAt - Date.now()) / total * 100));
     $("#profBar").style.width = pct + "%";
-    if (u.isTrial) $("#profNote").textContent = u.accessActive ? "Your 24-hour free trial started when you registered." : "Your free trial has expired. Sign-in remains available; premium features are locked.";
   }
 }
 
@@ -273,9 +206,7 @@ const ADMIN_PAGES = ["admin", "admin-keys", "admin-users"];
 function goPage(name) {
   if (!currentUser) return;
   let page = document.getElementById("page-" + name) ? name : "home";
-  const expired = currentUser.role !== "admin" && currentUser.accessExpiresAt <= Date.now();
-  if (expired && !["trial-expired", "profile"].includes(page)) page = "trial-expired";
-  if (ADMIN_PAGES.includes(page) && currentUser.role !== "admin") page = expired ? "trial-expired" : "home";
+  if (ADMIN_PAGES.includes(page) && currentUser.role !== "admin") page = "home";
   $$(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
   $$(".nav-link").forEach(a => a.classList.toggle("active", a.dataset.page === page));
   const link = $(`.nav-link[data-page="${page}"]`);
@@ -290,7 +221,6 @@ function goPage(name) {
 function route() { goPage(location.hash.replace("#", "") || "home"); }
 async function refreshMe() { try { const d = await api("/api/me"); currentUser = d.user; renderSidebarUser(); renderProfile(); } catch {} }
 window.addEventListener("hashchange", route);
-$("#expiredSignout")?.addEventListener("click", async () => { try { await api("/api/signout", { method: "POST", body: "{}" }); } catch {} showAuth(); authTab("signin"); });
 $("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
 
 /* ----------------------------- learning ----------------------------- */
