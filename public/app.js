@@ -88,6 +88,10 @@ function authTab(name) {
   $$("[data-auth-tab]").forEach(b => b.classList.toggle("active", b.dataset.authTab === name));
   $("#signinForm").classList.toggle("hidden", name !== "signin");
   $("#signupForm").classList.toggle("hidden", name !== "signup");
+  $("#forgotForm").classList.add("hidden");
+  $("#resetForm").classList.add("hidden");
+  $(".social-auth").classList.toggle("hidden", name !== "signin");
+  $("#signinForm").classList.toggle("hidden", name !== "signin");
   hideBox("#authMessage");
 }
 $$("[data-auth-tab]").forEach(b => b.addEventListener("click", () => authTab(b.dataset.authTab)));
@@ -105,6 +109,37 @@ async function submitAuth(e, url, body) {
 }
 $("#signinForm").addEventListener("submit", e => submitAuth(e, "/api/signin", f => ({ identifier: f.get("identifier"), password: f.get("password") })));
 $("#signupForm").addEventListener("submit", e => submitAuth(e, "/api/signup", f => ({ username: f.get("username"), email: f.get("email"), password: f.get("password"), accessKey: f.get("accessKey") })));
+
+$("#forgotPasswordBtn").addEventListener("click", () => {
+  $("#signinForm").classList.add("hidden"); $("#signupForm").classList.add("hidden");
+  $(".social-auth").classList.add("hidden"); $("#forgotForm").classList.remove("hidden");
+  hideBox("#authMessage");
+});
+$("#backToSignin").addEventListener("click", () => authTab("signin"));
+$("#forgotForm").addEventListener("submit", async e => {
+  e.preventDefault(); const btn=e.currentTarget.querySelector("button[type=submit]"); btn.disabled=true;
+  try { const data=await api("/api/password/forgot",{method:"POST",body:JSON.stringify({email:new FormData(e.currentTarget).get("email")})}); showBox("#authMessage",data.message || "If an account exists, a reset email will be sent.",true); e.currentTarget.reset(); }
+  catch(err){showBox("#authMessage",err.message);} finally{btn.disabled=false;}
+});
+$("#resetForm").addEventListener("submit", async e => {
+  e.preventDefault(); const btn=e.currentTarget.querySelector("button[type=submit]"); btn.disabled=true;
+  try { const data=await api("/api/password/reset",{method:"POST",body:JSON.stringify({token:new URLSearchParams(location.search).get("resetToken"),password:new FormData(e.currentTarget).get("password")})}); history.replaceState(null,"",location.pathname); e.currentTarget.reset(); authTab("signin"); showBox("#authMessage",data.message,true); }
+  catch(err){showBox("#authMessage",err.message);} finally{btn.disabled=false;}
+});
+$$("[data-oauth]").forEach(btn => btn.addEventListener("click", () => {
+  let key = prompt("If you are creating a new JavaVerse account, enter your unused access key. Existing linked accounts can leave this blank.");
+  if (key === null) return;
+  const form = document.createElement("form");
+  form.method = "POST"; form.action = "/auth/" + btn.dataset.oauth;
+  const input = document.createElement("input"); input.type = "hidden"; input.name = "accessKey"; input.value = key.trim();
+  form.appendChild(input); document.body.appendChild(form); form.submit();
+}));
+(function handleAuthQuery(){
+  const params=new URLSearchParams(location.search), resetToken=params.get("resetToken"), authError=params.get("authError");
+  if(resetToken){authTab("signin");$("#signinForm").classList.add("hidden");$(".social-auth").classList.add("hidden");$("#resetForm").classList.remove("hidden");}
+  if(authError){history.replaceState(null,"",location.pathname);showBox("#authMessage",authError);}
+})();
+
 $("#signoutBtn").onclick = async () => { try { await api("/api/signout", { method: "POST", body: "{}" }); } catch {} showAuth(); authTab("signin"); };
 
 function showAuth(message) {

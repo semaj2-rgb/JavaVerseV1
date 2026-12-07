@@ -246,3 +246,10 @@ td .btn{padding:6px 9px;font-size:9px}
 @keyframes jvPop{0%{transform:scale(.6);opacity:0}70%{transform:scale(1.06)}100%{transform:scale(1);opacity:1}}
 .alpha-btn.active{animation:jvPop .25s ease}
 @media(prefers-reduced-motion:reduce){.orbit-one,.orbit-two,.chip-top,.chip-bottom,.java-symbol,.hero-copy,.hero-visual,.quiz-option.correct,.quiz-option.wrong,.alpha-btn.active{animation:none!important}}
+
+/* Authentication additions */
+.text-button { display:block; border:0; background:transparent; color:var(--accent, #e58a32); padding:10px 0; cursor:pointer; font:inherit; text-align:left; }
+.social-auth { margin-top:12px; }
+.social-divider { display:flex; align-items:center; gap:12px; color:var(--muted, #777); font-size:.82rem; margin:14px 0; }
+.social-divider:before,.social-divider:after { content:""; height:1px; background:var(--border, #ddd); flex:1; }
+.social-btn { margin:8px 0; background:transparent; border:1px solid var(--border, #ddd); }
