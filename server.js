@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS oauth_states (
   created_at INTEGER NOT NULL
 );
 `);
-/* Lightweight migration: columns added in the combined version (safe on databases from JavaVerse Online).
+// Lightweight migration: columns added in the combined version (safe on databases from JavaVerse Online).
 const userCols = db.prepare("PRAGMA table_info(users)").all().map(c => c.name);
 if (!userCols.includes("banned")) db.exec("ALTER TABLE users ADD COLUMN banned INTEGER NOT NULL DEFAULT 0");
 if (!userCols.includes("ban_reason")) db.exec("ALTER TABLE users ADD COLUMN ban_reason TEXT");
@@ -356,7 +356,7 @@ for (const provider of ["google", "facebook"]) {
   app.post("/auth/" + provider, authLimiter, (req, res) => {
     const c = oauthConfig(provider);
     if (!c.clientId || !c.clientSecret || !process.env.PUBLIC_BASE_URL) return oauthFailure(res, provider + " sign-in is not configured yet.");
-    const accessKey = String(req.query.accessKey || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const accessKey = String((req.body && req.body.accessKey) || req.query.accessKey || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
     const state = makeToken();
     db.prepare("INSERT INTO oauth_states(state_hash,provider,access_key_hash,expires_at,created_at) VALUES (?,?,?,?,?)")
       .run(sha256(state), provider, accessKey ? sha256(accessKey) : null, now() + 10 * 60 * 1000, now());
